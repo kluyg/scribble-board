@@ -1,0 +1,117 @@
+import { Keyboard } from "keyboard.slint";
+
+component PushButton inherits Rectangle {
+    in property <string> label;
+    in property <length> unit;
+    callback tapped();
+
+    width: 150 * root.unit;
+    height: 48 * root.unit;
+    border-width: 2px;
+    border-color: black;
+    border-radius: 6 * root.unit;
+    background: touch.pressed ? black : white;
+
+    Text {
+        text: root.label;
+        font-size: 18 * root.unit;
+        color: touch.pressed ? white : black;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.tapped(); } }
+}
+
+export component AppWindow inherits Window {
+    // The backend works in panel pixels, so sizes are multiples of this unit.
+    // At 2px the layout fits the Scribe's 1860 x 2480 screen.
+    in property <length> unit: 2px;
+
+    in property <string> status: "Starting";
+    in property <string> pen-status: "Not used yet";
+    out property <string> typed <=> input.text;
+    out property <length> ink-x: ink-area.absolute-position.x;
+    out property <length> ink-y: ink-area.absolute-position.y;
+    out property <length> ink-width: ink-area.width;
+    out property <length> ink-height: ink-area.height;
+
+    callback key(string);
+    callback clear-ink();
+    callback flip-pen();
+    callback quit();
+
+    title: "Scribe test";
+    background: white;
+    default-font-size: 18 * root.unit;
+    forward-focus: input;
+
+    VerticalLayout {
+        padding: 24 * root.unit;
+        spacing: 14 * root.unit;
+
+        HorizontalLayout {
+            height: 48 * root.unit;
+            Text {
+                text: "Scribe test";
+                font-size: 34 * root.unit;
+                color: black;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            PushButton { unit: root.unit; label: "Quit"; tapped => { root.quit(); } }
+        }
+        Text { text: root.status; color: black; wrap: word-wrap; }
+
+        Text { text: "1. Type here with the keyboard below"; font-size: 22 * root.unit; color: black; }
+        Rectangle {
+            height: 190 * root.unit;
+            border-width: 2px;
+            border-color: black;
+            clip: true;
+            input := TextInput {
+                x: 12 * root.unit;
+                y: 10 * root.unit;
+                width: parent.width - 24 * root.unit;
+                height: parent.height - 20 * root.unit;
+                single-line: false;
+                wrap: word-wrap;
+                font-size: 26 * root.unit;
+                color: black;
+                text-cursor-width: 2 * root.unit;
+            }
+        }
+
+        HorizontalLayout {
+            height: 48 * root.unit;
+            spacing: 12 * root.unit;
+            Text {
+                text: "2. Draw here with the pen";
+                font-size: 22 * root.unit;
+                color: black;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            PushButton { unit: root.unit; label: "Flip pen"; tapped => { root.flip-pen(); } }
+            PushButton { unit: root.unit; label: "Clear"; tapped => { root.clear-ink(); } }
+        }
+        Text { text: "Pen: " + root.pen-status; color: black; }
+        Rectangle {
+            vertical-stretch: 1;
+            border-width: 2px;
+            border-color: black;
+            // Ink stays inside the border.
+            ink-area := Rectangle {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+            }
+        }
+
+        Keyboard {
+            unit: root.unit;
+            height: 290 * root.unit;
+            key(text) => { root.key(text); }
+        }
+    }
+}

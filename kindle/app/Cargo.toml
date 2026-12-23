@@ -1,0 +1,17 @@
+[package]
+name = "scribe-test"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+slint = { version = "1.18", default-features = false, features = ["compat-1-2", "std", "renderer-software"] }
+slint-backend-kindle = { path = "../vendor/slint-backend-kindle" }
+log = "0.4"
+
+[build-dependencies]
+slint-build = "1.18"
+
+[dev-dependencies]
+png = "0.18"
