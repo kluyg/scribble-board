@@ -11,6 +11,7 @@ use common::{FakeMachine, FakePanel, HEIGHT, TestPlatform, WIDTH, draw};
 use scribble_board::board::{Board, Panel};
 use scribble_board::clock::Clock;
 use scribble_board::notes::{Content, DRAWING_SIDE, Store};
+use scribble_board::settings::{self, Settings};
 use scribble_board::testing::TempDir;
 use scribble_board::{AppWindow, Confirm, Screen, connect_keyboard};
 use slint::platform::software_renderer::{
@@ -51,10 +52,19 @@ impl Finger<'_> {
         let size = self.0.size();
         (size.width as f32 / 2.0, size.height as f32 / 2.0)
     }
-    /// On the home screen, either side of the middle.
-    fn tile(&self, right: bool) {
+    /// On the home screen, counted in reading order.
+    fn tile(&self, index: usize) {
         let (width, height) = self.size();
-        self.tap(width / 2.0 + if right { 200.0 } else { -200.0 }, height / 2.0);
+        let (x, y) = if width > height {
+            (404.0 * (index as f32 - 1.0), 0.0)
+        } else {
+            ([-200.0, 200.0][index % 2], [-200.0, 200.0][index / 2])
+        };
+        self.tap(width / 2.0 + x, height / 2.0 + y);
+    }
+    /// In Settings, below the title.
+    fn time_format(&self, twelve_hour: bool) {
+        self.tap(if twelve_hour { 600.0 } else { 200.0 }, 230.0);
     }
     /// Home or Close, in the bottom right corner.
     fn last_button(&self) {
@@ -139,11 +149,14 @@ fn using_the_board() {
     connect_keyboard(&app);
     let dir = TempDir::new();
     let panel = Rc::new(FakePanel::new());
-    let board = Board::new(&app, panel.clone(), Store::open(&dir.0).unwrap());
+    let settings_dir = TempDir::new();
+    let settings = Rc::new(Settings::open(&settings_dir.0.join("settings.json")));
+    let board = Board::new(&app, panel.clone(), Store::open(&dir.0).unwrap(), settings.clone());
+    settings::connect(&app, panel.clone(), settings.clone());
     // Thursday 24 December 2026, 9:41.
     let time = UNIX_EPOCH + Duration::from_secs(1_798_105_260);
     let machine = Rc::new(FakeMachine::new(awake, time));
-    let _clock = Clock::new(&app, panel.clone(), machine.clone());
+    let _clock = Clock::new(&app, panel.clone(), machine.clone(), settings.clone());
     // What a restart would find.
     let saved = || Store::open(&dir.0).unwrap();
     let texts = || -> Vec<String> {
@@ -170,14 +183,36 @@ fn using_the_board() {
     draw(&window, UPRIGHT, "home.png");
     for (width, height) in [(HEIGHT, WIDTH), (WIDTH, HEIGHT)] {
         turn(width, height);
-        finger.tile(true);
+        finger.tile(1);
         assert_eq!((app.get_screen(), machine.held.get()), (Screen::Clock, true));
         assert_eq!(app.get_clock_time(), "9:41");
         assert_eq!(app.get_clock_day(), "Thursday, 24 December");
         finger.last_button();
         assert_eq!((app.get_screen(), machine.held.get()), (Screen::Home, false));
-        finger.tile(false);
+        finger.tile(0);
         assert_eq!(app.get_screen(), Screen::Board);
+        finger.last_button();
+        assert_eq!(app.get_screen(), Screen::Home);
+
+        finger.tile(2);
+        assert_eq!((app.get_screen(), app.get_twelve_hour()), (Screen::Settings, false));
+        finger.time_format(true);
+        assert!(app.get_twelve_hour() && settings.twelve_hour());
+        let name = if width > height { "settings-landscape.png" } else { "settings.png" };
+        draw(&window, if width > height { SIDEWAYS } else { UPRIGHT }, name);
+        finger.last_button();
+        machine.time.set(time + Duration::from_secs(12 * 3600));
+        finger.tile(1);
+        assert_eq!((app.get_clock_time().as_str(), app.get_clock_half().as_str()), ("9:41", "PM"));
+        // The widest.
+        app.set_clock_time("12:08".into());
+        let name = if width > height { "clock-12-landscape.png" } else { "clock-12.png" };
+        draw(&window, if width > height { SIDEWAYS } else { UPRIGHT }, name);
+        machine.time.set(time);
+        finger.last_button();
+        finger.tile(2);
+        finger.time_format(false);
+        assert!(!app.get_twelve_hour() && !settings.twelve_hour());
         finger.last_button();
         assert_eq!(app.get_screen(), Screen::Home);
     }
@@ -186,12 +221,12 @@ fn using_the_board() {
     draw(&window, UPRIGHT, "close.png");
     finger.answer(false);
     // The Kindle falling asleep in spite of the clock must not leave a wrong time up.
-    finger.tile(true);
+    finger.tile(1);
     app.invoke_power_changed(true);
     assert_eq!((app.get_screen(), machine.held.get()), (Screen::Home, false));
     draw(&window, UPRIGHT, "home-asleep.png");
     app.invoke_power_changed(false);
-    finger.tile(true);
+    finger.tile(1);
     // The widest and longest.
     app.set_clock_time("20:08".into());
     app.set_clock_day("Wednesday, 30 September".into());
@@ -203,7 +238,7 @@ fn using_the_board() {
     finger.last_button();
     draw(&window, SIDEWAYS, "home-landscape.png");
     turn(WIDTH, HEIGHT);
-    finger.tile(false);
+    finger.tile(0);
     draw(&window, UPRIGHT, "empty.png");
 
     // Type a note. A new one starts with a capital.
@@ -342,9 +377,18 @@ fn using_the_board() {
     store.add_drawn(&picture).unwrap();
     let old = store.add_typed("Return library books").unwrap();
     store.set_done(&old, true).unwrap();
-    let board = Board::new(&app, panel.clone(), store);
+    let board = Board::new(&app, panel.clone(), store, settings.clone());
     assert_eq!((app.get_pages(), app.get_cards().row_count()), (2, 6));
     draw(&window, UPRIGHT, "board.png");
+    // The times on notes follow the setting.
+    let date = || app.get_cards().row_data(0).unwrap().date;
+    assert!(!date().ends_with('M'));
+    settings.set_twelve_hour(true).unwrap();
+    app.invoke_open_notes();
+    assert!(date().ends_with(" AM") || date().ends_with(" PM"));
+    draw(&window, UPRIGHT, "board-12.png");
+    settings.set_twelve_hour(false).unwrap();
+    app.invoke_open_notes();
     let (width, height) = finger.size();
     finger.tap(width / 2.0 + 120.0, height - 50.0); // More
     assert_eq!((app.get_page(), app.get_cards().row_count()), (1, 2));

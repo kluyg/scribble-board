@@ -9,6 +9,7 @@ use slint::{ComponentHandle, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, Timer
 use slint_backend_kindle::{Drawing, KindleBackend, PenTool};
 
 use crate::notes::{Content, DRAWING_SIDE, Note, Store};
+use crate::settings::Settings;
 use crate::time::Local;
 use crate::{AppWindow, Card, Confirm, Screen, Tool};
 
@@ -75,6 +76,7 @@ struct Thumbnail {
 pub struct Board {
     app: Weak<AppWindow>,
     panel: Rc<dyn Panel>,
+    settings: Rc<Settings>,
     store: RefCell<Store>,
     open: RefCell<Option<Open>>,
     page: Cell<usize>,
@@ -84,7 +86,12 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn new(app: &AppWindow, panel: Rc<dyn Panel>, store: Store) -> Rc<Self> {
+    pub fn new(
+        app: &AppWindow,
+        panel: Rc<dyn Panel>,
+        store: Store,
+        settings: Rc<Settings>,
+    ) -> Rc<Self> {
         if store.unreadable > 0 {
             app.set_problem(
                 format!("{} saved note(s) couldn't be read", store.unreadable).into(),
@@ -93,6 +100,7 @@ impl Board {
         let board = Rc::new(Self {
             app: app.as_weak(),
             panel,
+            settings,
             store: RefCell::new(store),
             open: RefCell::new(None),
             page: Cell::new(0),
@@ -304,7 +312,9 @@ impl Board {
             done: note.done,
             // The board can stay up for days without a change, so nothing like
             // "today" that goes stale.
-            date: Local::new(UNIX_EPOCH + Duration::from_millis(note.created)).short().into(),
+            date: Local::new(UNIX_EPOCH + Duration::from_millis(note.created))
+                .short(self.settings.twelve_hour())
+                .into(),
             ..Default::default()
         };
         match &note.content {
@@ -360,7 +370,7 @@ impl Board {
         }
         app.set_confirm(Confirm::Nothing);
         match app.get_screen() {
-            Screen::Home => {}
+            Screen::Home | Screen::Settings => {}
             // It would stop, and show the wrong time.
             Screen::Clock => app.invoke_leave_clock(),
             Screen::Board | Screen::Typing | Screen::Drawing => {

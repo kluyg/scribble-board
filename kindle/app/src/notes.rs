@@ -185,7 +185,7 @@ fn read_note(path: &Path) -> io::Result<Note> {
 
 /// Replaces the file in one step, so that a dead battery leaves either the old
 /// version or the new one.
-fn write_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+pub(crate) fn write_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".new");
     let mut file = File::create(&temporary)?;

@@ -1,7 +1,7 @@
 import { Keyboard } from "keyboard.slint";
 import { PushButton, CheckBox, AppTile } from "widgets.slint";
 
-export enum Screen { home, clock, board, typing, drawing }
+export enum Screen { home, clock, settings, board, typing, drawing }
 export enum Tool { pen, marker, eraser }
 export enum Confirm { nothing, delete-note, quit }
 
@@ -174,7 +174,10 @@ export component AppWindow inherits Window {
 
     in property <Screen> screen: Screen.home;
     in property <string> clock-time;
+    // AM or PM, or empty with a 24-hour clock.
+    in property <string> clock-half;
     in property <string> clock-day;
+    in property <bool> twelve-hour;
     // The clock is on its own, and only the power button is sure to bring it back.
     in property <bool> clock-resting;
     in property <[Card]> cards;
@@ -202,6 +205,9 @@ export component AppWindow inherits Window {
     callback leave-notes();
     callback open-clock();
     callback leave-clock();
+    callback open-settings();
+    callback leave-settings();
+    callback choose-twelve-hour(bool);
     callback new-typed();
     callback new-drawn();
     callback open(string);
@@ -247,6 +253,10 @@ export component AppWindow inherits Window {
                 name: "Clock",
                 icon: "M 50 6 A 44 44 0 0 1 50 94 A 44 44 0 0 1 50 6 Z M 50 24 V 50 L 68 62",
             },
+            {
+                name: "Settings",
+                icon: "M 8 24 H 56 M 80 24 H 92 M 80 24 A 12 12 0 0 1 56 24 A 12 12 0 0 1 80 24 Z M 8 50 H 20 M 44 50 H 92 M 44 50 A 12 12 0 0 1 20 50 A 12 12 0 0 1 44 50 Z M 8 76 H 50 M 74 76 H 92 M 74 76 A 12 12 0 0 1 50 76 A 12 12 0 0 1 74 76 Z",
+            },
         ];
         property <length> space: 24 * root.unit;
         property <int> per-row: min(root.wide ? 3 : 2, self.apps.length);
@@ -264,6 +274,7 @@ export component AppWindow inherits Window {
             tapped => {
                 if (index == 0) { root.open-notes(); }
                 if (index == 1) { root.open-clock(); }
+                if (index == 2) { root.open-settings(); }
             }
         }
         Text {
@@ -293,14 +304,25 @@ export component AppWindow inherits Window {
     }
 
     if root.screen == Screen.clock: Rectangle {
-        Text {
-            width: 100%;
+        // As wide as fits: five characters take about 2.5 times the font size, and
+        // AM or PM with its space about 0.5 times.
+        property <length> digit-size: (root.width - 2 * root.margin) / (root.clock-half == "" ? 2.6 : 3.15);
+        property <length> half-size: self.digit-size * 0.28;
+        property <length> half-space: self.digit-size * 0.08;
+        digits := Text {
+            x: (parent.width - self.width - (root.clock-half == "" ? 0px : half.width + parent.half-space)) / 2;
             y: parent.height / 2 - self.height * 0.62;
             text: root.clock-time;
-            // As wide as fits: five characters take about 2.5 times the font size.
-            font-size: (root.width - 2 * root.margin) / 2.6;
+            font-size: parent.digit-size;
             color: black;
-            horizontal-alignment: center;
+        }
+        half := Text {
+            x: digits.x + digits.width + parent.half-space;
+            // On the same baseline, which is 0.905 times the font size down.
+            y: digits.y + 0.905 * (parent.digit-size - parent.half-size);
+            text: root.clock-half;
+            font-size: parent.half-size;
+            color: black;
         }
         Text {
             width: 100%;
@@ -330,6 +352,65 @@ export component AppWindow inherits Window {
             height: root.footer;
             label: "Home";
             tapped => { root.leave-clock(); }
+        }
+    }
+
+    if root.screen == Screen.settings: Rectangle {
+        Text {
+            x: root.margin;
+            y: root.margin;
+            height: root.header;
+            text: "Settings";
+            font-size: 42 * root.unit;
+            color: black;
+            vertical-alignment: center;
+        }
+        Text {
+            x: root.margin;
+            y: root.margin + root.header + 40 * root.unit;
+            text: "Time format";
+            font-size: 30 * root.unit;
+            color: black;
+        }
+        for name[index] in ["24-hour (18:05)", "12-hour (6:05 PM)"]: PushButton {
+            property <length> space: 24 * root.unit;
+            unit: root.unit;
+            x: root.margin + index * (self.width + self.space);
+            y: root.margin + root.header + 90 * root.unit;
+            width: 420 * root.unit;
+            height: 90 * root.unit;
+            font-size: 30 * root.unit;
+            label: name;
+            active: root.twelve-hour == (index == 1);
+            tapped => { root.choose-twelve-hour(index == 1); }
+        }
+        Text {
+            x: root.margin;
+            y: root.margin + root.header + 200 * root.unit;
+            width: parent.width - 2 * root.margin;
+            text: "For the clock and the times on notes.";
+            font-size: 22 * root.unit;
+            color: #444444;
+        }
+        Text {
+            x: root.margin;
+            y: root.height - root.margin - root.footer;
+            width: parent.width - 2 * root.margin - 130 * root.unit;
+            height: root.footer;
+            text: root.problem != "" ? root.problem : root.asleep ? "Press the power button to go on" : "";
+            font-size: 20 * root.unit;
+            color: black;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.width - root.margin - self.width;
+            y: root.height - root.margin - root.footer;
+            width: 110 * root.unit;
+            height: root.footer;
+            label: "Home";
+            tapped => { root.leave-settings(); }
         }
     }
 
