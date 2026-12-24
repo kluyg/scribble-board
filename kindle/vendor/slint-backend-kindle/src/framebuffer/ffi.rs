@@ -196,6 +196,13 @@ pub(super) struct UpdateMarkerData {
     pub(super) collision_test: u32,
 }
 
+// MediaTek only: stops the driver from switching larger fast updates to a slower
+// waveform by itself.
+pub(super) const MXCFB_SET_UPDATE_FLAGS_MTK: libc::c_ulong = 0x4004_463b;
+pub(super) const UPDATE_FLAGS_FAST_MODE_OFF: u32 = 0x8000_0000;
+pub(super) const UPDATE_FLAGS_FAST_MODE_ON: u32 = 0x8000_0001;
+
+pub(super) const EPDC_FLAG_FORCE_MONOCHROME: u32 = 2;
 pub(super) const WAVEFORM_MODE_DU: u32 = 1; // Fast black and white, no grays
 pub(super) const WAVEFORM_MODE_GC16: u32 = 2; // Full 16-level grayscale refresh (slow, high quality)
 pub(super) const WAVEFORM_MODE_AUTO: u32 = 257; // Let the driver pick the best waveform

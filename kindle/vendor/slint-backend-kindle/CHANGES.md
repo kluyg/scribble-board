@@ -5,11 +5,11 @@ This is a copy of [slint-kindle-backend](https://github.com/sverrejb/slint-kindl
 The examples are left out. These changes were made for the Scribe:
 
 - `src/pen.rs` (new): reads the pen, with pressure and the eraser end.
-- `src/ink.rs` (new): keeps pen strokes and draws them without a Slint redraw.
+- `src/ink.rs` (new): keeps pen strokes and draws them without a Slint redraw. Groups screen updates, so that they don't queue up.
 - `src/orientation.rs` (new): turns touch and pen to match how the Scribe is held, and turns everything when it is turned, in portrait and landscape. Replaces upstream's own check at launch, which would turn the Scribe's picture twice.
 - `src/platform.rs`: handles pen input, turns off cursor blinking and restores the previous screen on exit.
 - `src/touch.rs`: ignores touches while the pen is near, so a resting palm does nothing. Turning positions moved to `src/orientation.rs`.
-- `src/framebuffer/`: adds a fast black-and-white refresh for ink, and sets the two history waveforms for MediaTek Kindles.
+- `src/framebuffer/`: adds a fast black-and-white refresh for ink, turns on the MediaTek fast mode, and sets the two history waveforms for MediaTek Kindles.
 - `src/lib.rs`: adds `set_ink_area`, `clear_ink`, `set_input_flipped` and `on_stroke`.
 
 The example in the crate's documentation needs font files that aren't in the

@@ -4,8 +4,13 @@ use crate::ink::Rect;
 use std::cell::Cell;
 use std::ops::Range;
 use std::os::fd::AsRawFd;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use ffi::{
+    EPDC_FLAG_FORCE_MONOCHROME, MXCFB_SET_UPDATE_FLAGS_MTK, UPDATE_FLAGS_FAST_MODE_OFF,
+    UPDATE_FLAGS_FAST_MODE_ON,
     FBIOGET_FSCREENINFO, FBIOGET_VSCREENINFO, FbFixScreeninfo, FbVarScreeninfo, MXCFB_SEND_UPDATE,
     MXCFB_SEND_UPDATE_MTK, MXCFB_SEND_UPDATE_REX, MXCFB_SEND_UPDATE_ZELDA,
     MXCFB_WAIT_FOR_UPDATE_COMPLETE, TEMP_USE_AMBIENT, UPDATE_MODE_FULL, UPDATE_MODE_PARTIAL,
@@ -54,6 +59,10 @@ pub(crate) struct Framebuffer {
     /// The update ioctl variant this kernel accepts, cached after the first
     /// successful refresh. `None` until then.
     update_variant: Cell<Option<UpdateVariant>>,
+    /// Number of the last update sent.
+    marker: Cell<u32>,
+    /// Whether a thread is already timing the screen.
+    timing: Arc<AtomicBool>,
 }
 
 // SAFETY: The mmap is process-wide and we only access it from the event loop thread.
@@ -150,6 +159,8 @@ impl Framebuffer {
             height,
             stride,
             update_variant: Cell::new(None),
+            marker: Cell::new(0),
+            timing: Arc::default(),
         })
     }
 
@@ -180,6 +191,8 @@ impl Framebuffer {
     /// cache it, so later frames issue exactly one ioctl instead of retrying a
     /// known-failing one every refresh.
     fn send_update(&self, region: UpdateRect, waveform: u32, mode: u32) {
+        // Each update gets its own number, so that one can be waited for.
+        self.marker.set(self.marker.get() % 0xffff + 1);
         match self.update_variant.get() {
             Some(variant) => {
                 self.send_update_variant(variant, region, waveform, mode);
@@ -194,6 +207,9 @@ impl Framebuffer {
                         "EPDC refresh failed: no known MXCFB_SEND_UPDATE variant \
                          was accepted; the screen will not update"
                     );
+                }
+                if matches!(accepted, Some(UpdateVariant::Mtk)) {
+                    log::info!("screen: fast mode on: {}", self.set_mtk_fast_mode(true));
                 }
                 self.update_variant
                     .set(Some(accepted.unwrap_or(UpdateVariant::Unsupported)));
@@ -232,7 +248,7 @@ impl Framebuffer {
             update_region: region,
             waveform_mode: waveform,
             update_mode: mode,
-            update_marker: 1,
+            update_marker: self.marker.get(),
             temperature: TEMP_USE_AMBIENT,
             ..Default::default()
         };
@@ -246,11 +262,21 @@ impl Framebuffer {
             update_region: region,
             waveform_mode: waveform,
             update_mode: mode,
-            update_marker: 1,
+            update_marker: self.marker.get(),
             temperature: TEMP_USE_AMBIENT,
             ..Default::default()
         };
         self.send_update_ioctl(MXCFB_SEND_UPDATE_REX, &update)
+    }
+
+    /// Returns whether the kernel accepted it.
+    fn set_mtk_fast_mode(&self, on: bool) -> bool {
+        let flags = if on {
+            UPDATE_FLAGS_FAST_MODE_ON
+        } else {
+            UPDATE_FLAGS_FAST_MODE_OFF
+        };
+        self.send_update_ioctl(MXCFB_SET_UPDATE_FLAGS_MTK, &flags)
     }
 
     /// Issue `MXCFB_SEND_UPDATE_MTK` (96-byte struct, MediaTek devices).
@@ -260,8 +286,14 @@ impl Framebuffer {
             update_region: region,
             waveform_mode: waveform,
             update_mode: mode,
-            update_marker: 1,
+            update_marker: self.marker.get(),
             temperature: TEMP_USE_AMBIENT,
+            // Pure black and white, as this waveform can't show grays.
+            flags: if waveform == WAVEFORM_MODE_DU {
+                EPDC_FLAG_FORCE_MONOCHROME
+            } else {
+                0
+            },
             hist_bw_waveform_mode: WAVEFORM_MODE_DU,
             hist_gray_waveform_mode: WAVEFORM_MODE_GC16,
             ..Default::default()
@@ -276,7 +308,7 @@ impl Framebuffer {
             update_region: region,
             waveform_mode: waveform,
             update_mode: mode,
-            update_marker: 1,
+            update_marker: self.marker.get(),
             temperature: TEMP_USE_AMBIENT,
             ..Default::default()
         };
@@ -297,13 +329,13 @@ impl Framebuffer {
         );
     }
 
-    /// Block until the EPDC has applied the last update (marker 1).
+    /// Block until the EPDC has applied the last update.
     ///
     /// Used before suspending to RAM so the panel doesn't latch mid-refresh.
     /// Best-effort: a failing ioctl is ignored, since this is purely defensive.
     pub(crate) fn wait_for_update_complete(&self) {
         let mut marker = UpdateMarkerData {
-            update_marker: 1,
+            update_marker: self.marker.get(),
             collision_test: 0,
         };
         unsafe {
@@ -313,6 +345,38 @@ impl Framebuffer {
                 &mut marker as *mut _,
             );
         }
+    }
+
+    /// Log how long the screen takes to catch up with the ink sent so far. The
+    /// wait happens on its own thread, so it doesn't hold up drawing.
+    pub(crate) fn log_time_until_shown(&self) {
+        let Ok(file) = self.file.try_clone() else {
+            return;
+        };
+        if self.timing.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let timing = self.timing.clone();
+        let mut marker = UpdateMarkerData {
+            update_marker: self.marker.get(),
+            collision_test: 0,
+        };
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            // SAFETY: `marker` matches the kernel's struct and outlives the call.
+            let result = unsafe {
+                libc::ioctl(
+                    file.as_raw_fd(),
+                    MXCFB_WAIT_FOR_UPDATE_COMPLETE as _,
+                    &mut marker as *mut _,
+                )
+            };
+            log::info!(
+                "pen: screen caught up {} ms after the pen lifted (result {result})",
+                start.elapsed().as_millis()
+            );
+            timing.store(false, Ordering::Relaxed);
+        });
     }
 
     /// Fastest black-and-white refresh, for pen ink.
@@ -360,6 +424,9 @@ impl Framebuffer {
 
 impl Drop for Framebuffer {
     fn drop(&mut self) {
+        if matches!(self.update_variant.get(), Some(UpdateVariant::Mtk)) {
+            self.set_mtk_fast_mode(false);
+        }
         unsafe { libc::munmap(self.map as *mut libc::c_void, self.len) };
     }
 }

@@ -8,6 +8,8 @@
 //!
 //! Added for the Scribe test app; not part of upstream slint-backend-kindle.
 
+use std::time::Duration;
+
 use crate::ink::Rect;
 use crate::pen::{RawEvent, evio_read};
 
@@ -18,6 +20,7 @@ const HELD_VARIABLE: &str = "KINDLE_HELD";
 
 const EV_ABS: u16 = 3;
 const ABS_X: u32 = 0x00;
+const ABS_Z: u32 = 0x02;
 const ABS_PRESSURE: u32 = 0x18;
 const ABS_MT_POSITION_X: u32 = 0x35;
 
@@ -179,26 +182,33 @@ impl View {
 /// The Kindle's motion sensor, which reports when it is turned over.
 pub(crate) struct TurnSensor {
     fd: libc::c_int,
+    /// Last reading, to log changes only.
+    last: Option<i32>,
 }
 
 impl TurnSensor {
+    /// How often to look at the current reading, which stays available even if
+    /// another program claims the events for itself.
+    pub(crate) const CHECK_INTERVAL: Duration = Duration::from_millis(500);
+
     /// Returns `None` when there is no such sensor.
     pub(crate) fn open() -> Option<Self> {
-        for n in 0..16 {
+        for n in 0..32 {
             let path = std::ffi::CString::new(format!("/dev/input/event{n}")).unwrap();
             // SAFETY: `path` is a valid C string.
             let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
             if fd < 0 {
                 continue;
             }
-            let sensor = Self { fd };
+            let mut sensor = Self { fd, last: None };
             let mut axes = [0u8; 8];
             // SAFETY: the request size matches the buffer.
             let ok = unsafe {
                 libc::ioctl(fd, evio_read(0x20 + EV_ABS as u32, 8) as _, axes.as_mut_ptr())
             } >= 0;
             if ok && is_turn_sensor(u64::from_le_bytes(axes)) {
-                log::info!("turn sensor: event{n}");
+                sensor.last = sensor.current();
+                log::info!("turn sensor: event{n}, reading {:?}", sensor.last);
                 return Some(sensor);
             }
         }
@@ -218,22 +228,32 @@ impl TurnSensor {
         (ret >= 0).then_some(info[0])
     }
 
-    /// The latest way up reported since the last call, if any.
-    pub(crate) fn read(&self) -> Option<Held> {
+    /// The latest way up, if there is a new reading.
+    pub(crate) fn read(&mut self) -> Option<Held> {
         let mut latest = None;
-        loop {
-            let mut event = RawEvent::default();
-            let size = std::mem::size_of::<RawEvent>();
-            // SAFETY: `event` is plain data of exactly `size` bytes.
-            let read =
-                unsafe { libc::read(self.fd, (&mut event as *mut RawEvent).cast(), size) };
-            if read != size as isize {
-                return latest;
-            }
+        let mut event = RawEvent::default();
+        let size = std::mem::size_of::<RawEvent>();
+        // SAFETY: `event` is plain data of exactly `size` bytes.
+        while unsafe { libc::read(self.fd, (&mut event as *mut RawEvent).cast(), size) }
+            == size as isize
+        {
             if (event.kind, event.code as u32) == (EV_ABS, ABS_PRESSURE) {
-                latest = Held::from_sensor(event.value).or(latest);
+                latest = self.note(event.value, "event").or(latest);
             }
         }
+        if let Some(value) = self.current() {
+            latest = self.note(value, "current").or(latest);
+        }
+        latest
+    }
+
+    fn note(&mut self, value: i32, source: &str) -> Option<Held> {
+        if self.last.replace(value) == Some(value) {
+            return None;
+        }
+        let held = Held::from_sensor(value);
+        log::info!("turn sensor: {source} {value}, {held:?}");
+        held
     }
 }
 
@@ -244,10 +264,11 @@ impl Drop for TurnSensor {
     }
 }
 
-/// Unlike touch and pen, the motion sensor has "pressure" but no position.
+/// The motion sensor has "pressure" like touch and pen do. It reports either no
+/// position or a 3D one, while a pen reports a flat one.
 fn is_turn_sensor(axes: u64) -> bool {
     let has = |axis: u32| axes & (1 << axis) != 0;
-    has(ABS_PRESSURE) && !has(ABS_X) && !has(ABS_MT_POSITION_X)
+    has(ABS_PRESSURE) && has(ABS_X) == has(ABS_Z) && !has(ABS_MT_POSITION_X)
 }
 
 #[cfg(test)]
@@ -326,8 +347,10 @@ mod tests {
 
     #[test]
     fn tells_the_turn_sensor_from_touch_and_pen() {
-        assert!(is_turn_sensor(1 << 0x18));
-        assert!(!is_turn_sensor(1 << 0x18 | 1 << 0x35));
-        assert!(!is_turn_sensor(1 << 0x18 | 0b11));
+        assert!(is_turn_sensor(0x100_0007), "kx132-accel, 2022 Scribe");
+        assert!(is_turn_sensor(0x100_0000), "bma4xy_feature");
+        assert!(!is_turn_sensor(0xf00_0003), "WacomDigitizer");
+        assert!(!is_turn_sensor(1 << 0x18 | 1 << 0x35), "touch");
+        assert!(!is_turn_sensor(0b111), "motion without a way up");
     }
 }

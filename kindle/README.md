@@ -52,7 +52,8 @@ The app closes itself after 10 minutes. If it freezes, the launch script stops
 it after 11. If that fails too, hold the power button until the Kindle restarts.
 
 Each run writes `extensions/scribe-test/log.txt` with the firmware version,
-screen and pen details, and pen timings. It never contains what you type.
+screen, pen and motion sensor details, a list of the Kindle's input devices, and
+pen timings. It never contains what you type.
 
 ## Build
 

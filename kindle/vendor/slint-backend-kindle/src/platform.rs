@@ -16,7 +16,7 @@ use crate::framebuffer::Framebuffer;
 use crate::power::{arm_wakealarm, find_wakealarm, suspend_to_mem};
 use crate::touch::TouchInput;
 use crate::wakeup::{self, KindleEventLoopProxy, Queue, Wakeup};
-use crate::ink::{InkLayer, Rect};
+use crate::ink::{InkLayer, Rect, UpdatePacer};
 use crate::orientation::{Orientation, TurnSensor, View};
 use crate::pen::{PenInput, PenSample};
 use crate::{OnWakeCallback, PenControl, StrokeInfo, WakeSchedule};
@@ -148,6 +148,7 @@ impl Platform for KindlePlatform {
         let mut pen_input = PenInput::open(frame_buffer.width, frame_buffer.height);
         let mut pen_samples: Vec<PenSample> = Vec::new();
         let mut ink = InkLayer::new(frame_buffer.width, frame_buffer.height);
+        let mut ink_updates = UpdatePacer::default();
         let mut stroke = Stroke::None;
 
         frame_buffer.fill(0xff);
@@ -193,7 +194,7 @@ impl Platform for KindlePlatform {
 
             // Wait for touch event or wakeup from application thread.
             // -1 means "wait forever," which lets the CPU go to sleep.
-            let timeout_ms: libc::c_int = match (
+            let mut timeout_ms: libc::c_int = match (
                 self.window.has_active_animations(),
                 slint::platform::duration_until_next_timer_update(),
             ) {
@@ -202,6 +203,16 @@ impl Platform for KindlePlatform {
                 (false, Some(d)) => duration_to_ms(d),
                 (false, None) => -1,
             };
+            let mut wake_within = |wait: Duration| {
+                let wait = duration_to_ms(wait);
+                timeout_ms = if timeout_ms < 0 { wait } else { timeout_ms.min(wait) };
+            };
+            if let Some(wait) = ink_updates.wait(Instant::now()) {
+                wake_within(wait);
+            }
+            if turn_sensor.is_some() {
+                wake_within(TurnSensor::CHECK_INTERVAL);
+            }
 
             // [0] - touch events file descriptor
             // [1] - wakeup pipe for userland application threads
@@ -293,7 +304,7 @@ impl Platform for KindlePlatform {
                 last_interaction = Instant::now();
             }
 
-            if let Some(held) = turn_sensor.as_ref().and_then(|sensor| sensor.read())
+            if let Some(held) = turn_sensor.as_mut().and_then(|sensor| sensor.read())
                 && orientation.turn_to(held)
             {
                 log::info!("held: turned to {held:?}");
@@ -305,6 +316,7 @@ impl Platform for KindlePlatform {
                 }
                 stroke = Stroke::None;
                 ink.lift();
+                ink_updates.cancel();
                 self.window.request_redraw();
             }
             let turns = orientation.turns(
@@ -371,10 +383,16 @@ impl Platform for KindlePlatform {
             if let Some(rect) = changed {
                 let rect = view(applied_rotation).rect_to_panel(rect);
                 draw_ink(&mut frame_buffer, &ink, &rgb_buffer, view(applied_rotation), rect);
+                ink_updates.add(rect);
+            }
+            let drawing = matches!(stroke, Stroke::Ink(..));
+            if let Some(rect) = ink_updates.take_due(Instant::now(), !drawing) {
                 frame_buffer.refresh_ink(rect);
                 if let Stroke::Ink(_, info) = &mut stroke {
                     info.updates += 1;
                     info.slowest_update = info.slowest_update.max(batch_start.elapsed());
+                } else {
+                    frame_buffer.log_time_until_shown();
                 }
             }
 
@@ -409,6 +427,7 @@ impl Platform for KindlePlatform {
             }
             if self.pen.clear.take() {
                 ink.clear();
+                ink_updates.cancel();
                 if let Some(area) = ink.area() {
                     let area = view(applied_rotation).rect_to_panel(area);
                     draw_ink(&mut frame_buffer, &ink, &rgb_buffer, view(applied_rotation), area);

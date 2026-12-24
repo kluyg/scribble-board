@@ -9,6 +9,8 @@
 //!
 //! Added for the Scribe test app; not part of upstream slint-backend-kindle.
 
+use std::time::{Duration, Instant};
+
 /// A rectangle in pixels. `x1` and `y1` are exclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rect {
@@ -30,6 +32,47 @@ impl Rect {
             x1: self.x1.max(other.x1),
             y1: self.y1.max(other.y1),
         }
+    }
+}
+
+/// Shortest time between two ink updates of the screen. The pen reports about 360
+/// times a second. Asking for an update each time queues them faster than the
+/// screen can show them, and the line falls further and further behind.
+const UPDATE_INTERVAL: Duration = Duration::from_millis(20);
+
+/// Collects the parts of the screen that ink has changed, and says when to ask
+/// for the next update.
+#[derive(Default)]
+pub(crate) struct UpdatePacer {
+    pending: Option<Rect>,
+    last: Option<Instant>,
+}
+
+impl UpdatePacer {
+    pub(crate) fn add(&mut self, rect: Rect) {
+        self.pending = Some(self.pending.map_or(rect, |pending| pending.union(rect)));
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        self.pending = None;
+    }
+
+    /// How long until [`take_due`](Self::take_due) has something to show.
+    pub(crate) fn wait(&self, now: Instant) -> Option<Duration> {
+        self.pending?;
+        let since = self.last.map_or(UPDATE_INTERVAL, |last| now - last);
+        Some(UPDATE_INTERVAL.saturating_sub(since))
+    }
+
+    /// What to update now, if anything. `lifted` skips the wait, so that the end
+    /// of a stroke shows at once.
+    pub(crate) fn take_due(&mut self, now: Instant, lifted: bool) -> Option<Rect> {
+        if !lifted && self.wait(now) != Some(Duration::ZERO) {
+            return None;
+        }
+        let rect = self.pending.take()?;
+        self.last = Some(now);
+        Some(rect)
     }
 }
 
@@ -198,6 +241,29 @@ mod tests {
         assert!(ink.is_inked(110, 30) && !ink.is_inked(60, 60) && !ink.is_inked(190, 30));
         ink.set_area(Rect { x0: 50, y0: 50, x1: 150, y1: 150 });
         assert!(ink.is_inked(60, 60) && ink.is_inked(140, 60));
+    }
+
+    #[test]
+    fn groups_updates_without_losing_any() {
+        let mut pacer = UpdatePacer::default();
+        let start = Instant::now();
+        let dot = |x: usize| Rect { x0: x, y0: 0, x1: x + 1, y1: 1 };
+        // One second of drawing at the pen's own rate.
+        let (mut updates, mut shown_to) = (0, 0);
+        for sample in 0..360 {
+            pacer.add(dot(sample));
+            let now = start + Duration::from_micros(sample as u64 * 2778);
+            if let Some(rect) = pacer.take_due(now, false) {
+                assert_eq!(rect.x0, shown_to, "a gap in the line");
+                shown_to = rect.x1;
+                updates += 1;
+            }
+        }
+        assert!((40..=50).contains(&updates), "{updates} updates");
+        let end = start + Duration::from_secs(1);
+        assert!(pacer.wait(end).is_some());
+        assert_eq!(pacer.take_due(end, true).unwrap().x1, 360);
+        assert_eq!(pacer.wait(end), None);
     }
 
     #[test]

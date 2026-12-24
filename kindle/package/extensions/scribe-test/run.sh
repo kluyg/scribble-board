@@ -101,6 +101,11 @@ sleep 1
 KINDLE_HELD=$(lipc-get-prop com.lab126.winmgr accelerometer 2>/dev/null)
 export KINDLE_HELD
 say "held: ${KINDLE_HELD:-no answer}"
+{
+    # Which input devices there are, and what each one can report.
+    grep '^[NHB]: \(Name\|Handlers\|ABS\)' /proc/bus/input/devices
+    echo "screen turned by the Kindle: $(cat /sys/class/graphics/fb0/rotate)"
+} >>"$LOG" 2>/dev/null
 # volumd is paused so that plugging in USB can't remove the drive mid-test.
 killall -STOP awesome volumd 2>/dev/null
 
