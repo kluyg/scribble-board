@@ -49,8 +49,8 @@ In KOReader's file browser, open the `documents` folder, hold your finger on
 5 minutes. The home screen opens a few seconds later. It can't run while KOReader is open,
 because KOReader takes touch and the pen for itself.
 
-**Close Scribble Board** in Settings brings the Kindle's own screen back. If the app freezes,
-hold the power button until the Kindle restarts.
+**Close Scribble Board** in Settings brings the Kindle's own screen back. If the app
+freezes, hold the power button until the Kindle restarts.
 
 ## Sleep
 
@@ -62,6 +62,8 @@ screen. A press of the power button does the same right away.
 While resting, the buttons are hidden, the front light is off and the Kindle is
 suspended. It wakes for a moment every minute to draw the new time. Press the power
 button to use it again.
+
+![The home screen while resting, in portrait and landscape: the clock and the notes stay, and a line about the power button takes the place of the buttons](docs/resting.png)
 
 The Kindle's power manager can't do this, as it stays awake for about a minute after
 each wake-up. So the app tells it to keep out (`preventScreenSaver`), sets the wake-up
@@ -77,7 +79,8 @@ The clock shows the Kindle's own time, so set the time and the time zone there.
 
 ## Notes
 
-**Draw** and **Type**, on the home screen or in Notes, start a new note, which becomes the big one once it is saved.
+**Draw** and **Type**, on the home screen or in Notes, start a new note, which becomes
+the big one once it is saved.
 A drawing has a pen, a marker, an eraser and undo. **Done** saves the note, and a note
 left empty is removed. Notes that are checked off go last. If there are more small
 notes than fit, **More** in Notes shows the next ones.

@@ -3,6 +3,8 @@
 A shared notes board and a clock for the fridge or the kitchen counter, on a
 jailbroken 2022 Kindle Scribe. See [kindle/](kindle/README.md) for how to install and build it.
 
+![The home screen in portrait and landscape, with the clock, a drawn heart as the big note and four small notes](kindle/docs/home.png)
+
 ## License
 
 Scribble Board is licensed under the [GNU General Public License, version 3 only](LICENSE)
