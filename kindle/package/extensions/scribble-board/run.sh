@@ -42,6 +42,11 @@ restore() {
     trap - EXIT INT TERM HUP
     [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null
     killall -CONT volumd awesome 2>/dev/null
+    # The clock changes these while it is open. If the app crashed, they are still
+    # changed.
+    lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 2>/dev/null
+    [ -n "$CRASHED" ] && [ -n "$LIGHT" ] &&
+        lipc-set-prop -i com.lab126.powerd flIntensity "$LIGHT" 2>/dev/null
     [ -n "$STATUSBAR" ] && start statusbar >/dev/null 2>&1
     lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
@@ -110,10 +115,14 @@ fi
 # take the drive with the notes away.
 killall -STOP awesome volumd 2>/dev/null
 
+LIGHT=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null)
+CRASHED=yes
 say "starting the app"
 "$APP" >>"$LOG" 2>&1 &
 APP_PID=$!
 
 wait "$APP_PID"
-say "exit code: $?"
+CODE=$?
+[ "$CODE" -eq 0 ] && CRASHED=
+say "exit code: $CODE"
 APP_PID=

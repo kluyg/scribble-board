@@ -3,12 +3,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use slint::{ComponentHandle, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, Timer, VecModel, Weak};
 use slint_backend_kindle::{Drawing, KindleBackend, PenTool};
 
 use crate::notes::{Content, DRAWING_SIDE, Note, Store};
+use crate::time::Local;
 use crate::{AppWindow, Card, Confirm, Screen, Tool};
 
 /// Both layouts show this many notes: 2 x 3 in portrait, 3 x 2 in landscape.
@@ -117,6 +118,14 @@ impl Board {
                 })
             };
         }
+        on!(on_open_notes, |board| {
+            board.page.set(0);
+            board.show_board();
+        });
+        on!(on_leave_notes, |board| {
+            board.app().set_screen(Screen::Home);
+            board.panel.refresh();
+        });
         on!(on_new_typed, |board| board.edit(None, Before::Typed(String::new())));
         on!(on_new_drawn, |board| board.edit(None, Before::Drawn(Drawing::new(DRAWING_SIDE))));
         on!(on_open, |board, id| board.open(&id));
@@ -293,7 +302,9 @@ impl Board {
         let mut card = Card {
             id: note.id.as_str().into(),
             done: note.done,
-            date: date(note.created).into(),
+            // The board can stay up for days without a change, so nothing like
+            // "today" that goes stale.
+            date: Local::new(UNIX_EPOCH + Duration::from_millis(note.created)).short().into(),
             ..Default::default()
         };
         match &note.content {
@@ -341,15 +352,22 @@ impl Board {
             .place(shown.then(|| (app.get_canvas_x(), app.get_canvas_y())));
     }
 
-    /// Leave the board on the screen for as long as the Kindle sleeps.
+    /// Leave the notes or the home screen up for as long as the Kindle sleeps.
     pub fn sleep(self: &Rc<Self>) {
         let app = self.app();
         if app.get_asleep() {
             return;
         }
         app.set_confirm(Confirm::Nothing);
-        self.page.set(0);
-        self.finish();
+        match app.get_screen() {
+            Screen::Home => {}
+            // It would stop, and show the wrong time.
+            Screen::Clock => app.invoke_leave_clock(),
+            Screen::Board | Screen::Typing | Screen::Drawing => {
+                self.page.set(0);
+                self.finish();
+            }
+        }
         app.set_asleep(true);
         self.fell_asleep.set(Some(SystemTime::now()));
         self.panel.set_asleep(true);
@@ -410,23 +428,4 @@ fn shrink(drawing: &Drawing, side: u32, faded: bool) -> Image {
         *pixel = Rgb8Pixel { r: gray, g: gray, b: gray };
     }
     Image::from_rgb8(buffer)
-}
-
-/// Like "24 Dec, 18:05", in the Kindle's time zone. The board can stay up for days
-/// without a change, so nothing like "today" that goes stale.
-fn date(milliseconds: u64) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let seconds = (milliseconds / 1000) as _;
-    // SAFETY: `tm` is plain data, and both pointers are valid for the call.
-    let time = unsafe {
-        let mut time: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&seconds, &mut time).is_null() {
-            return String::new();
-        }
-        time
-    };
-    let month = MONTHS[time.tm_mon.clamp(0, 11) as usize];
-    format!("{} {month}, {}:{:02}", time.tm_mday, time.tm_hour, time.tm_min)
 }

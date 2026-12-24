@@ -100,6 +100,22 @@ pub fn stay_awake() {
     set("touchScreenSaverTimeout", "1");
 }
 
+/// Keep powerd from going to sleep, also on a press of the power button, or let it
+/// again. Returns whether that worked.
+pub fn prevent_sleep(on: bool) -> bool {
+    set("preventScreenSaver", if on { "1" } else { "0" })
+}
+
+/// Brightness of the front light, if powerd says.
+pub fn front_light() -> Option<u32> {
+    let output = Command::new("lipc-get-prop").args([POWERD, "flIntensity"]).output().ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
+pub fn set_front_light(intensity: u32) {
+    set("flIntensity", &intensity.to_string());
+}
+
 pub fn battery_percent() -> Option<u8> {
     std::fs::read_to_string(BATTERY).ok()?.trim().parse().ok()
 }

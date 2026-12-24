@@ -1,106 +1,24 @@
 //! Draws the real interface at Scribe size and types on its keyboard, using
 //! Slint's software renderer without a Kindle.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use std::time::Duration;
+mod common;
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use common::{FakeMachine, FakePanel, HEIGHT, TestPlatform, WIDTH, draw};
 use scribble_board::board::{Board, Panel};
+use scribble_board::clock::Clock;
 use scribble_board::notes::{Content, DRAWING_SIDE, Store};
 use scribble_board::testing::TempDir;
 use scribble_board::{AppWindow, Confirm, Screen, connect_keyboard};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, RenderingRotation, RepaintBufferType,
 };
-use slint::platform::{Platform, PlatformError, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, Rgb8Pixel};
+use slint::platform::{PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use slint_backend_kindle::{Drawing, PenTool};
-
-/// The panel is portrait. Landscape is drawn turned, as on the Kindle.
-const WIDTH: u32 = 1860;
-const HEIGHT: u32 = 2480;
-
-struct TestPlatform(Rc<MinimalSoftwareWindow>);
-
-impl Platform for TestPlatform {
-    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        Ok(self.0.clone())
-    }
-    fn cursor_flash_cycle(&self) -> Duration {
-        Duration::ZERO
-    }
-}
-
-/// Draw to the panel with this rotation and return the picture as the app sees
-/// it, `width` pixels wide.
-fn draw(window: &MinimalSoftwareWindow, rotation: RenderingRotation, name: &str) -> Vec<Rgb8Pixel> {
-    let (panel_width, panel_height) = (WIDTH as usize, HEIGHT as usize);
-    let mut panel = vec![Rgb8Pixel::default(); panel_width * panel_height];
-    window.request_redraw();
-    window.draw_if_needed(|renderer| {
-        renderer.set_rendering_rotation(rotation);
-        renderer.render(&mut panel, panel_width);
-    });
-    let size = window.size();
-    let (width, height) = (size.width as usize, size.height as usize);
-    let mut pixels = Vec::with_capacity(panel.len());
-    for y in 0..height {
-        for x in 0..width {
-            // Where the Kindle backend expects each of the app's pixels.
-            let (px, py) = match rotation {
-                RenderingRotation::Rotate90 => (panel_width - 1 - y, x),
-                RenderingRotation::Rotate180 => (panel_width - 1 - x, panel_height - 1 - y),
-                RenderingRotation::Rotate270 => (y, panel_height - 1 - x),
-                _ => (x, y),
-            };
-            pixels.push(panel[py * panel_width + px]);
-        }
-    }
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let file = std::fs::File::create(path).unwrap();
-    let mut encoder = png::Encoder::new(file, size.width, size.height);
-    encoder.set_color(png::ColorType::Rgb);
-    let bytes: Vec<u8> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-    encoder.write_header().unwrap().write_image_data(&bytes).unwrap();
-    pixels
-}
-
-/// Stands in for the Kindle's pen and screen.
-struct FakePanel {
-    drawing: RefCell<Drawing>,
-    corner: Cell<Option<(f32, f32)>>,
-    tool: Cell<PenTool>,
-    undone: Cell<u32>,
-    refreshes: Cell<u32>,
-    asleep: Cell<bool>,
-}
-
-impl Panel for FakePanel {
-    fn load(&self, drawing: Drawing) {
-        *self.drawing.borrow_mut() = drawing;
-    }
-    fn drawing(&self) -> Drawing {
-        self.drawing.borrow().clone()
-    }
-    fn place(&self, corner: Option<(f32, f32)>) {
-        self.corner.set(corner);
-    }
-    fn set_tool(&self, tool: PenTool) {
-        self.tool.set(tool);
-    }
-    fn undo(&self) {
-        self.undone.set(self.undone.get() + 1);
-    }
-    fn clear(&self) {
-        *self.drawing.borrow_mut() = Drawing::new(DRAWING_SIDE);
-    }
-    fn refresh(&self) {
-        self.refreshes.set(self.refreshes.get() + 1);
-    }
-    fn set_asleep(&self, asleep: bool) {
-        self.asleep.set(asleep);
-    }
-}
 
 /// Draw a heart as wide as a child's pen stroke.
 fn heart(drawing: &mut Drawing) {
@@ -132,6 +50,16 @@ impl Finger<'_> {
     fn size(&self) -> (f32, f32) {
         let size = self.0.size();
         (size.width as f32 / 2.0, size.height as f32 / 2.0)
+    }
+    /// On the home screen, either side of the middle.
+    fn tile(&self, right: bool) {
+        let (width, height) = self.size();
+        self.tap(width / 2.0 + if right { 200.0 } else { -200.0 }, height / 2.0);
+    }
+    /// Home or Close, in the bottom right corner.
+    fn last_button(&self) {
+        let (width, height) = self.size();
+        self.tap(width - 80.0, height - 50.0);
     }
     /// A key by column and row, or in the bottom row by a fraction of the width.
     fn key(&self, column: usize, row: usize) {
@@ -202,19 +130,20 @@ fn using_the_board() {
         std::env::set_var("TZ", "UTC0");
     }
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
+    let awake = Rc::new(Cell::new(Duration::ZERO));
+    slint::platform::set_platform(Box::new(TestPlatform {
+        window: window.clone(),
+        now: awake.clone(),
+    })).unwrap();
     let app = AppWindow::new().unwrap();
     connect_keyboard(&app);
     let dir = TempDir::new();
-    let panel = Rc::new(FakePanel {
-        drawing: RefCell::new(Drawing::new(0)),
-        corner: Cell::new(None),
-        tool: Cell::new(PenTool::Pen),
-        undone: Cell::new(0),
-        refreshes: Cell::new(0),
-        asleep: Cell::new(false),
-    });
+    let panel = Rc::new(FakePanel::new());
     let board = Board::new(&app, panel.clone(), Store::open(&dir.0).unwrap());
+    // Thursday 24 December 2026, 9:41.
+    let time = UNIX_EPOCH + Duration::from_secs(1_798_105_260);
+    let machine = Rc::new(FakeMachine::new(awake, time));
+    let _clock = Clock::new(&app, panel.clone(), machine.clone());
     // What a restart would find.
     let saved = || Store::open(&dir.0).unwrap();
     let texts = || -> Vec<String> {
@@ -236,6 +165,45 @@ fn using_the_board() {
     window.dispatch_event(WindowEvent::WindowActiveChanged(true));
     app.set_battery(43);
     let finger = Finger(&window);
+    // The home screen leads to the apps and back.
+    assert_eq!(app.get_screen(), Screen::Home);
+    draw(&window, UPRIGHT, "home.png");
+    for (width, height) in [(HEIGHT, WIDTH), (WIDTH, HEIGHT)] {
+        turn(width, height);
+        finger.tile(true);
+        assert_eq!((app.get_screen(), machine.held.get()), (Screen::Clock, true));
+        assert_eq!(app.get_clock_time(), "9:41");
+        assert_eq!(app.get_clock_day(), "Thursday, 24 December");
+        finger.last_button();
+        assert_eq!((app.get_screen(), machine.held.get()), (Screen::Home, false));
+        finger.tile(false);
+        assert_eq!(app.get_screen(), Screen::Board);
+        finger.last_button();
+        assert_eq!(app.get_screen(), Screen::Home);
+    }
+    finger.last_button();
+    assert_eq!(app.get_confirm(), Confirm::Quit);
+    draw(&window, UPRIGHT, "close.png");
+    finger.answer(false);
+    // The Kindle falling asleep in spite of the clock must not leave a wrong time up.
+    finger.tile(true);
+    app.invoke_power_changed(true);
+    assert_eq!((app.get_screen(), machine.held.get()), (Screen::Home, false));
+    draw(&window, UPRIGHT, "home-asleep.png");
+    app.invoke_power_changed(false);
+    finger.tile(true);
+    // The widest and longest.
+    app.set_clock_time("20:08".into());
+    app.set_clock_day("Wednesday, 30 September".into());
+    draw(&window, UPRIGHT, "clock.png");
+    turn(HEIGHT, WIDTH);
+    app.set_clock_resting(true);
+    draw(&window, SIDEWAYS, "clock-landscape.png");
+    app.set_clock_resting(false);
+    finger.last_button();
+    draw(&window, SIDEWAYS, "home-landscape.png");
+    turn(WIDTH, HEIGHT);
+    finger.tile(false);
     draw(&window, UPRIGHT, "empty.png");
 
     // Type a note. A new one starts with a capital.

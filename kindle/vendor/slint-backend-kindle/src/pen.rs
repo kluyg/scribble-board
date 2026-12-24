@@ -14,7 +14,7 @@ const BTN_TOOL_PEN: u16 = 0x140;
 const BTN_TOOL_RUBBER: u16 = 0x141;
 const BTN_TOUCH: u16 = 0x14a;
 
-const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
+pub(crate) const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
 
 /// `_IOR('E', nr, size)`
 pub(crate) const fn evio_read(nr: u32, size: u32) -> libc::c_ulong {

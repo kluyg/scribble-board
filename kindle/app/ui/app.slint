@@ -1,7 +1,7 @@
 import { Keyboard } from "keyboard.slint";
-import { PushButton, CheckBox } from "widgets.slint";
+import { PushButton, CheckBox, AppTile } from "widgets.slint";
 
-export enum Screen { board, typing, drawing }
+export enum Screen { home, clock, board, typing, drawing }
 export enum Tool { pen, marker, eraser }
 export enum Confirm { nothing, delete-note, quit }
 
@@ -172,7 +172,11 @@ export component AppWindow inherits Window {
     // At 2px the layout fits the Scribe's 1860 x 2480 screen.
     in property <length> unit: 2px;
 
-    in property <Screen> screen: Screen.board;
+    in property <Screen> screen: Screen.home;
+    in property <string> clock-time;
+    in property <string> clock-day;
+    // The clock is on its own, and only the power button is sure to bring it back.
+    in property <bool> clock-resting;
     in property <[Card]> cards;
     in property <int> page;
     in property <int> pages: 1;
@@ -194,6 +198,10 @@ export component AppWindow inherits Window {
     // Width and height of the small copies on the board.
     out property <length> picture-side: min(root.card-width - 8 * root.unit, root.card-height - root.strip - 6 * root.unit);
 
+    callback open-notes();
+    callback leave-notes();
+    callback open-clock();
+    callback leave-clock();
     callback new-typed();
     callback new-drawn();
     callback open(string);
@@ -228,6 +236,102 @@ export component AppWindow inherits Window {
     changed canvas-y => { root.layout-changed(); }
     changed picture-side => { root.layout-changed(); }
     changed confirm => { root.layout-changed(); }
+
+    if root.screen == Screen.home: Rectangle {
+        property <[{name: string, icon: string}]> apps: [
+            {
+                name: "Notes",
+                icon: "M 12 8 H 88 V 66 L 66 92 H 12 Z M 88 66 H 66 V 92 M 28 28 H 72 M 28 46 H 72 M 28 64 H 50",
+            },
+            {
+                name: "Clock",
+                icon: "M 50 6 A 44 44 0 0 1 50 94 A 44 44 0 0 1 50 6 Z M 50 24 V 50 L 68 62",
+            },
+        ];
+        property <length> space: 24 * root.unit;
+        property <int> per-row: min(root.wide ? 3 : 2, self.apps.length);
+        property <int> tile-rows: ceil(self.apps.length / self.per-row);
+        property <length> side: root.wide ? 380 * root.unit : (root.width - 2 * root.margin - self.space) / 2;
+
+        for app[index] in self.apps: AppTile {
+            unit: root.unit;
+            width: parent.side;
+            height: parent.side;
+            x: (parent.width - parent.per-row * (parent.side + parent.space) + parent.space) / 2 + mod(index, parent.per-row) * (parent.side + parent.space);
+            y: (parent.height - parent.tile-rows * (parent.side + parent.space) + parent.space) / 2 + floor(index / parent.per-row) * (parent.side + parent.space);
+            name: app.name;
+            icon: app.icon;
+            tapped => {
+                if (index == 0) { root.open-notes(); }
+                if (index == 1) { root.open-clock(); }
+            }
+        }
+        Text {
+            x: root.margin;
+            y: root.height - root.margin - root.footer;
+            width: parent.width - 2 * root.margin - 130 * root.unit;
+            height: root.footer;
+            text: root.problem != "" ? root.problem
+                : root.battery >= 0 && root.battery <= 20 ? "Battery low: \{root.battery}%"
+                // This would go stale on a sleeping screen.
+                : root.asleep ? "Press the power button to start"
+                : root.battery < 0 ? "" : "Battery \{root.battery}%";
+            font-size: 20 * root.unit;
+            color: black;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.width - root.margin - self.width;
+            y: root.height - root.margin - root.footer;
+            width: 110 * root.unit;
+            height: root.footer;
+            label: "Close";
+            tapped => { root.confirm = Confirm.quit; }
+        }
+    }
+
+    if root.screen == Screen.clock: Rectangle {
+        Text {
+            width: 100%;
+            y: parent.height / 2 - self.height * 0.62;
+            text: root.clock-time;
+            // As wide as fits: five characters take about 2.5 times the font size.
+            font-size: (root.width - 2 * root.margin) / 2.6;
+            color: black;
+            horizontal-alignment: center;
+        }
+        Text {
+            width: 100%;
+            y: parent.height / 2 + (root.width - 2 * root.margin) / 2.6 * 0.5;
+            text: root.clock-day;
+            font-size: (root.wide ? 64 : 54) * root.unit;
+            color: black;
+            horizontal-alignment: center;
+        }
+        Text {
+            x: root.margin;
+            y: root.height - root.margin - root.footer;
+            width: parent.width - 2 * root.margin - 130 * root.unit;
+            height: root.footer;
+            text: root.battery >= 0 && root.battery <= 20 ? "Battery low: \{root.battery}%"
+                : root.clock-resting ? "Press the power button to go back"
+                : root.battery < 0 ? "" : "Battery \{root.battery}%";
+            font-size: 20 * root.unit;
+            color: #444444;
+            vertical-alignment: center;
+        }
+        if !root.clock-resting: PushButton {
+            unit: root.unit;
+            x: root.width - root.margin - self.width;
+            y: root.height - root.margin - root.footer;
+            width: 110 * root.unit;
+            height: root.footer;
+            label: "Home";
+            tapped => { root.leave-clock(); }
+        }
+    }
 
     if root.screen == Screen.board: Rectangle {
         Text {
@@ -337,8 +441,8 @@ export component AppWindow inherits Window {
                 unit: root.unit;
                 x: parent.width - self.width;
                 width: 110 * root.unit;
-                label: "Close";
-                tapped => { root.confirm = Confirm.quit; }
+                label: "Home";
+                tapped => { root.leave-notes(); }
             }
         }
     }
@@ -393,8 +497,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    // On the board the footer shows problems.
-    if root.problem != "" && root.screen != Screen.board: Rectangle {
+    // Elsewhere the footer shows problems.
+    if root.problem != "" && (root.screen == Screen.typing || root.screen == Screen.drawing): Rectangle {
         x: root.margin;
         y: root.margin;
         width: root.width - 2 * root.margin;
@@ -421,7 +525,7 @@ export component AppWindow inherits Window {
             x: root.margin;
             y: parent.height / 2 - 170 * root.unit;
             width: parent.width - 2 * root.margin;
-            text: root.confirm == Confirm.quit ? "Close the board?" : "Delete this note?";
+            text: root.confirm == Confirm.quit ? "Close Scribble Board?" : "Delete this note?";
             font-size: 42 * root.unit;
             color: black;
             horizontal-alignment: center;

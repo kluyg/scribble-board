@@ -1,22 +1,24 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use scribble_board::board::Board;
+use scribble_board::clock::{Clock, Machine};
 use scribble_board::notes::Store;
 use scribble_board::power::{self, Listener, PowerEvent};
 use scribble_board::{AppWindow, Screen, connect_keyboard};
 use slint::{ComponentHandle, Timer, TimerMode};
+use slint_backend_kindle::KindleBackend;
 
 static FONT: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
 
 /// Outside the app's own folder, so that replacing the app keeps the notes.
 const NOTES: &str = "/mnt/us/scribble-board/notes";
 
-/// Sleep after this long without a touch. The board stays readable, so it can be
+/// Sleep after this long without a touch. The screen stays readable, so it can be
 /// short. A note that is still open gets longer, to leave time to think.
-const IDLE_ON_BOARD: Duration = Duration::from_secs(2 * 60);
+const IDLE: Duration = Duration::from_secs(2 * 60);
 const IDLE_IN_NOTE: Duration = Duration::from_secs(5 * 60);
 const IDLE_CHECK: Duration = Duration::from_secs(15);
 
@@ -33,6 +35,50 @@ impl log::Log for StderrLog {
         }
     }
     fn flush(&self) {}
+}
+
+struct Scribe {
+    backend: Rc<KindleBackend>,
+    /// To put back when the clock stops resting.
+    light: Cell<Option<u32>>,
+}
+
+impl Machine for Scribe {
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+    fn uptime(&self) -> Instant {
+        Instant::now()
+    }
+    fn idle_time(&self) -> Duration {
+        self.backend.idle_time()
+    }
+    fn hold(&self, on: bool) -> bool {
+        if !on {
+            // Its idle timer may have run out meanwhile.
+            power::stay_awake();
+        }
+        power::prevent_sleep(on)
+    }
+    fn dim(&self, on: bool) {
+        if on {
+            self.light.set(power::front_light().filter(|&light| light > 0));
+            if self.light.get().is_some() {
+                power::set_front_light(0);
+            }
+        } else if let Some(light) = self.light.take() {
+            power::set_front_light(light);
+        }
+    }
+    fn suspend(&self, delay: Duration) {
+        self.backend.suspend(delay);
+    }
+    fn hears_power_button(&self) -> bool {
+        self.backend.has_power_key()
+    }
+    fn battery(&self) -> Option<u8> {
+        power::battery_percent()
+    }
 }
 
 fn show_battery(app: &AppWindow) {
@@ -55,7 +101,18 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = AppWindow::new()?;
     connect_keyboard(&app);
     let board = Board::new(&app, backend.clone(), store);
+    let scribe = Scribe { backend: backend.clone(), light: Cell::new(None) };
+    let clock = Clock::new(&app, backend.clone(), Rc::new(scribe));
     show_battery(&app);
+
+    backend.on_resume({
+        let clock = clock.clone();
+        move |suspended| clock.resumed(suspended)
+    });
+    backend.on_power_key({
+        let clock = clock.clone();
+        move |pressed| clock.power_button(pressed)
+    });
 
     app.on_quit(|| {
         let _ = slint::quit_event_loop();
@@ -79,15 +136,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.as_weak();
         let backend = backend.clone();
         let board = board.clone();
+        let clock = clock.clone();
         move || {
             let Some(app) = app.upgrade() else { return };
-            if app.get_asleep() {
+            if app.get_asleep() || clock.in_charge() {
                 return;
             }
-            let limit = if app.get_screen() == Screen::Board {
-                IDLE_ON_BOARD
-            } else {
-                IDLE_IN_NOTE
+            let limit = match app.get_screen() {
+                Screen::Typing | Screen::Drawing => IDLE_IN_NOTE,
+                Screen::Home | Screen::Board | Screen::Clock => IDLE,
             };
             if backend.idle_time() < limit {
                 power::stay_awake();
@@ -106,6 +163,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let board = board.clone();
         let last_look = Cell::new(None::<Instant>);
         move || {
+            if clock.is_resting() {
+                return clock.wake();
+            }
             if last_look.get().is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
                 return;
             }

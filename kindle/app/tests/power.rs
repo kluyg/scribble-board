@@ -20,7 +20,7 @@ fn talks_to_powerd() {
         "lipc-wait-event",
         "echo 'goingToScreenSaver 2 '; echo 'outOfScreenSaver 1 '; exec sleep 60",
     );
-    tool("lipc-get-prop", "echo screenSaver");
+    tool("lipc-get-prop", "[ \"$2\" = state ] && echo screenSaver || echo 12");
     tool("lipc-set-prop", &format!("echo \"$@\" >>{}", log.display()));
     let path = format!("{}:{}", dir.0.display(), std::env::var("PATH").unwrap());
     // SAFETY: this is the only test in this binary; no other thread reads it.
@@ -37,8 +37,12 @@ fn talks_to_powerd() {
     assert_eq!(power::state(), Some(PowerEvent::Sleep));
     power::request_sleep();
     power::stay_awake();
+    assert!(power::prevent_sleep(true));
+    assert_eq!(power::front_light(), Some(12));
+    power::set_front_light(0);
     assert_eq!(
         std::fs::read_to_string(log).unwrap(),
-        "-i com.lab126.powerd powerButton 1\n-i com.lab126.powerd touchScreenSaverTimeout 1\n"
+        "-i com.lab126.powerd powerButton 1\n-i com.lab126.powerd touchScreenSaverTimeout 1\n\
+         -i com.lab126.powerd preventScreenSaver 1\n-i com.lab126.powerd flIntensity 0\n"
     );
 }
