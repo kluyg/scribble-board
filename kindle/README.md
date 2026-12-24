@@ -4,7 +4,8 @@ A small app that checks the riskiest parts of building for a jailbroken 2022
 Kindle Scribe: showing text, typing on an on-screen keyboard and drawing with
 the pen. It is written in Rust with [Slint](https://slint.dev).
 
-It opens on a 2022 Scribe with firmware 5.20.3.0.2, started from KOReader.
+It works on a 2022 Scribe with firmware 5.20.3.0.2, started from KOReader: typing,
+fast pen strokes and turning the Scribe while the app is open.
 
 ## Install
 
@@ -41,7 +42,7 @@ To remove it, delete `extensions/scribe-test` and `documents/scribe-test.sh`.
 1. Type a few words, including capitals, numbers, Delete and Enter.
 2. Draw slowly, then quickly, with your palm resting on the screen.
 3. Turn the Kindle all four ways while the app is open. The picture, ink, touch
-   and pen should all follow. If the picture doesn't, tap **Turn**. If touch and
+   and pen should all follow. If touch and
    pen end up at the opposite corner, tap the spot opposite the **Flip input**
    button to correct it. In landscape the drawing area is narrower, so wide
    drawings are cut off until you turn back.

@@ -38,7 +38,6 @@ export component AppWindow inherits Window {
     callback key(string);
     callback clear-ink();
     callback flip-input();
-    callback turn();
     callback layout-changed();
     callback quit();
 
@@ -75,7 +74,6 @@ export component AppWindow inherits Window {
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
-        PushButton { unit: root.unit; label: "Turn"; tapped => { root.turn(); } }
         PushButton { unit: root.unit; label: "Quit"; tapped => { root.quit(); } }
     }
     Text {

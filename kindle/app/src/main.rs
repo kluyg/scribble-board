@@ -42,15 +42,6 @@ fn main() -> Result<(), slint::PlatformError> {
         let backend = backend.clone();
         move || backend.clear_ink()
     });
-    app.on_turn({
-        let backend = backend.clone();
-        let degrees = Cell::new(0);
-        move || {
-            degrees.set((degrees.get() + 90) % 360);
-            log::info!("turned by hand: {}", degrees.get());
-            backend.set_rotation(degrees.get());
-        }
-    });
     app.on_flip_input({
         let backend = backend.clone();
         let flipped = Cell::new(false);
