@@ -1,1 +1,13 @@
 # scribble-board
+
+A shared notes board for the fridge or the kitchen counter, on a jailbroken 2022
+Kindle Scribe. See [kindle/](kindle/README.md) for how to install and build it.
+
+## License
+
+Scribble Board is licensed under the [GNU General Public License, version 3 only](LICENSE)
+(GPL-3.0-only). These parts keep their own licenses:
+
+- `kindle/vendor/slint-backend-kindle/`: [MIT](kindle/vendor/slint-backend-kindle/LICENSE-MIT)
+  or [Apache-2.0](kindle/vendor/slint-backend-kindle/LICENSE-APACHE)
+- `kindle/app/fonts/`: [SIL Open Font License 1.1](kindle/app/fonts/LICENSE-LiberationSans.txt)
