@@ -1,8 +1,10 @@
 //! The parts of Scribble Board that also run without a Kindle.
 
 pub mod board;
+pub mod clock;
 pub mod notes;
 pub mod power;
+pub mod time;
 
 use slint::ComponentHandle;
 use slint::platform::WindowEvent;

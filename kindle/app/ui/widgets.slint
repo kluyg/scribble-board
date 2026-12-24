@@ -21,6 +21,40 @@ export component PushButton inherits Rectangle {
     touch := TouchArea { clicked => { root.tapped(); } }
 }
 
+export component AppTile inherits Rectangle {
+    in property <string> name;
+    // Drawn on a grid of 100 by 100.
+    in property <string> icon;
+    in property <length> unit;
+    callback tapped();
+
+    border-width: 3 * root.unit;
+    border-color: black;
+    border-radius: 24 * root.unit;
+    background: touch.pressed ? #cccccc : white;
+    Path {
+        width: parent.width * 0.5;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.15;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: root.icon;
+        stroke: black;
+        stroke-width: 5 * root.unit;
+        stroke-line-cap: round;
+    }
+    Text {
+        width: 100%;
+        y: parent.height * 0.73;
+        text: root.name;
+        font-size: 44 * root.unit;
+        color: black;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.tapped(); } }
+}
+
 export component CheckBox inherits Rectangle {
     in property <bool> checked;
     in property <length> unit;

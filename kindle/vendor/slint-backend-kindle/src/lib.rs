@@ -23,12 +23,14 @@ mod orientation;
 mod pen;
 mod platform;
 mod power;
+mod power_key;
 mod touch;
 mod wakeup;
 
 pub use ink::{Drawing, PenTool};
 use ink::InkLayer;
 use platform::KindlePlatform;
+use power_key::PowerKey;
 use slint::platform::WindowAdapter;
 use slint::platform::software_renderer::MinimalSoftwareWindow;
 use std::cell::{Cell, RefCell};
@@ -50,6 +52,11 @@ pub(crate) struct PenControl {
     pub(crate) last_input: Cell<Instant>,
     pub(crate) on_stroke: RefCell<Option<Box<dyn FnMut(StrokeInfo)>>>,
     pub(crate) on_input_asleep: RefCell<Option<Box<dyn FnMut()>>>,
+    /// Suspend for this long before the event loop waits again.
+    pub(crate) suspend_for: Cell<Option<Duration>>,
+    pub(crate) on_resume: RefCell<Option<Box<dyn FnMut(bool)>>>,
+    pub(crate) power_key: RefCell<Option<PowerKey>>,
+    pub(crate) on_power_key: RefCell<Option<Box<dyn FnMut(bool)>>>,
 }
 
 impl PenControl {
@@ -62,6 +69,10 @@ impl PenControl {
             last_input: Cell::new(Instant::now()),
             on_stroke: RefCell::new(None),
             on_input_asleep: RefCell::new(None),
+            suspend_for: Cell::new(None),
+            on_resume: RefCell::new(None),
+            power_key: RefCell::new(PowerKey::open()),
+            on_power_key: RefCell::new(None),
         }
     }
 }
@@ -216,6 +227,30 @@ impl<State> KindleBackend<State> {
     /// Time since the screen was last touched by a finger or the pen.
     pub fn idle_time(&self) -> Duration {
         self.pen.last_input.get().elapsed()
+    }
+
+    /// Suspend the Kindle once the screen has finished changing, for `delay` or until
+    /// something else wakes it, such as the power button. The Kindle's own power
+    /// manager isn't asked. The result goes to [`on_resume`](Self::on_resume).
+    pub fn suspend(&self, delay: Duration) {
+        self.pen.suspend_for.set(Some(delay));
+    }
+
+    /// Run `callback` after each [`suspend`](Self::suspend), with whether the Kindle
+    /// did suspend. `Instant` doesn't count the time asleep.
+    pub fn on_resume<F: FnMut(bool) + 'static>(&self, callback: F) {
+        *self.pen.on_resume.borrow_mut() = Some(Box::new(callback));
+    }
+
+    /// Whether [`on_power_key`](Self::on_power_key) gets to hear of the button.
+    pub fn has_power_key(&self) -> bool {
+        self.pen.power_key.borrow().is_some()
+    }
+
+    /// Run `callback` when the power button is pressed, with `true`, or let go, with
+    /// `false`. A quick press and release can arrive as one call with `true`.
+    pub fn on_power_key<F: FnMut(bool) + 'static>(&self, callback: F) {
+        *self.pen.on_power_key.borrow_mut() = Some(Box::new(callback));
     }
 
     /// Run `callback` each time the pen is lifted after drawing.

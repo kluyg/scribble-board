@@ -13,7 +13,7 @@ use slint::platform::software_renderer::{
 use slint::platform::{EventLoopProxy, Platform, PlatformError, WindowAdapter};
 
 use crate::framebuffer::Framebuffer;
-use crate::power::{arm_wakealarm, find_wakealarm, suspend_to_mem};
+use crate::power::{arm_wakealarm, find_wakealarm, suspend_for, suspend_to_mem};
 use crate::touch::TouchInput;
 use crate::wakeup::{self, KindleEventLoopProxy, Queue, Wakeup};
 use crate::ink::{InkLayer, Rect, UpdatePacer};
@@ -184,11 +184,30 @@ impl Platform for KindlePlatform {
         // if a schedule is configured.
         let wakealarm = find_wakealarm().ok();
         let mut last_interaction = Instant::now();
+        let mut suspend_error = String::new();
 
         loop {
             // A suspend cycle restarts the loop with a fresh stay-awake window.
             if self.suspend_if_idle(&frame_buffer, wakealarm.as_deref(), &mut last_interaction) {
                 continue;
+            }
+            if let Some(delay) = self.pen.suspend_for.take() {
+                frame_buffer.wait_for_update_complete();
+                let result = match wakealarm.as_deref() {
+                    Some(wakealarm) => suspend_for(wakealarm, delay),
+                    None => Err(std::io::Error::other("no alarm to wake up with")),
+                };
+                if let Err(error) = &result {
+                    // The same one can come back every minute.
+                    let text = error.to_string();
+                    if suspend_error != text {
+                        log::warn!("suspend: {text}");
+                        suspend_error = text;
+                    }
+                }
+                if let Some(callback) = self.pen.on_resume.borrow_mut().as_mut() {
+                    callback(result.is_ok());
+                }
             }
 
             // Wait for touch event or wakeup from application thread.
@@ -215,7 +234,7 @@ impl Platform for KindlePlatform {
 
             // [0] - touch events file descriptor
             // [1] - wakeup pipe for userland application threads
-            // [2] - pen, [3] - motion sensor
+            // [2] - pen, [3] - motion sensor, [4] - power button
             let mut file_descriptors = [
                 libc::pollfd {
                     fd: touch_input.fd(),
@@ -238,11 +257,16 @@ impl Platform for KindlePlatform {
                     events: libc::POLLIN,
                     revents: 0,
                 },
+                libc::pollfd {
+                    fd: self.pen.power_key.borrow().as_ref().map_or(-1, |key| key.fd()),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
             ];
 
             // Block until an fd has activity or the timeout expires.
             // Retry on EINTR, bail on any other error.
-            // SAFETY: fds is a valid 4-element array while poll runs.
+            // SAFETY: fds is a valid 5-element array while poll runs.
             let poll_result = unsafe {
                 libc::poll(
                     file_descriptors.as_mut_ptr(),
@@ -295,6 +319,17 @@ impl Platform for KindlePlatform {
             if file_descriptors[3].revents & err_bits != 0 {
                 log::error!("turn sensor: device went away, continuing without it");
                 turn_sensor = None;
+            }
+
+            if file_descriptors[4].revents & err_bits != 0 {
+                log::error!("power button: device went away, continuing without it");
+                *self.pen.power_key.borrow_mut() = None;
+            }
+            let power_key = self.pen.power_key.borrow_mut().as_mut().and_then(|key| key.read());
+            if let Some(pressed) = power_key
+                && let Some(callback) = self.pen.on_power_key.borrow_mut().as_mut()
+            {
+                callback(pressed);
             }
 
             // Touch activity counts as user interaction, so it resets the

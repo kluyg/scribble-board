@@ -40,3 +40,16 @@ pub(crate) fn arm_wakealarm(wakealarm: &Path, delay: Duration) -> std::io::Resul
 pub(crate) fn suspend_to_mem() -> std::io::Result<()> {
     std::fs::write("/sys/power/state", b"mem")
 }
+
+/// Suspend for `delay`, or until something else wakes the Kindle. Unlike the parts
+/// above, this never suspends without an alarm that is known to be set.
+pub(crate) fn suspend_for(wakealarm: &Path, delay: Duration) -> std::io::Result<()> {
+    arm_wakealarm(wakealarm, delay)?;
+    if std::fs::read_to_string(wakealarm)?.trim().is_empty() {
+        return Err(std::io::Error::other("the alarm wasn't set"));
+    }
+    let result = suspend_to_mem();
+    // Another reason for waking up leaves the alarm behind.
+    let _ = std::fs::write(wakealarm, b"0\n");
+    result
+}

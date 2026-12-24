@@ -1,13 +1,17 @@
 # Scribble Board
 
-A shared board for the fridge or the kitchen counter, on a jailbroken 2022 Kindle
-Scribe. Anyone at home can type a note or draw one with the pen, check it off and
-delete it. The board stays on the screen while the Kindle sleeps. It is written in
-Rust with [Slint](https://slint.dev).
+A helper for the fridge or the kitchen counter, on a jailbroken 2022 Kindle Scribe.
+Its home screen has a square for each app:
 
-Made for firmware 5.20.3.0.2. Typing, the pen and turning the Scribe were confirmed
-there with an earlier test app. Sleeping with the board on screen hasn't been
-tried on a Scribe yet.
+- **Notes**: a shared board. Anyone at home can type a note or draw one with the
+  pen, check it off and delete it. The board stays on the screen while the Kindle
+  sleeps.
+- **Clock**: the time and date, kept right on battery.
+
+It is written in Rust with [Slint](https://slint.dev).
+
+Made for firmware 5.20.3.0.2, where the notes were tried and work. The home screen
+and the clock haven't been tried on a Scribe yet.
 
 ## Install
 
@@ -27,10 +31,10 @@ Kindle woke up.
 
 In KOReader's file browser, open the `documents` folder, hold your finger on
 `scribble-board.sh` and choose **Execute shell script**. Then exit KOReader within
-5 minutes. The board opens a few seconds later. It can't run while KOReader is open,
+5 minutes. The home screen opens a few seconds later. It can't run while KOReader is open,
 because KOReader takes touch and the pen for itself.
 
-**Close** on the board brings the Kindle's own screen back. If the board freezes,
+**Close** on the home screen brings the Kindle's own screen back. If the app freezes,
 hold the power button until the Kindle restarts.
 
 ## Sleep
@@ -42,11 +46,26 @@ press of the power button.
 The app leaves the sleeping to the Kindle's own power manager. The Kindle's sleep
 screen stays away because the window manager that shows it is paused.
 
+## Clock
+
+A minute after the last touch, or on a press of the power button, the clock hides
+its button, turns the front light off and suspends the Kindle. It then wakes for a
+moment every minute to draw the new time. The power button brings the button back.
+
+The Kindle's power manager can't do this, as it stays awake for about a minute after
+each wake-up. So while the clock is open, the app tells it to keep out
+(`preventScreenSaver`), sets the wake-up alarm and suspends the Kindle itself. If the
+Kindle refuses to suspend, the clock stays awake: that costs battery, but the time
+stays right. `log.txt` gets a line every hour with the battery level and how often
+suspending worked.
+
+The clock shows the Kindle's own time, so set the time and the time zone there.
+
 ## Notes
 
 Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
 so replacing the app keeps them. Each is a `.json` file, and a drawing also has a
-black-and-white `.png` with the same name. To reach them by USB, close the board
+black-and-white `.png` with the same name. To reach them by USB, close the app
 first. While it is open, USB only charges.
 
 Each start writes a new `extensions/scribble-board/log.txt`, which never contains
@@ -77,6 +96,7 @@ cargo test --workspace --lib --tests
 - `app/`: the app
   - `src/board.rs`: what the buttons do
   - `src/notes.rs`: the saved notes
+  - `src/clock.rs`: the clock, and sleeping between minutes
   - `src/power.rs`: sleeping and waking
   - `ui/`: the interface
 - `vendor/slint-backend-kindle/`: the Kindle screen, touch and pen code. See its

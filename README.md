@@ -1,7 +1,7 @@
 # scribble-board
 
-A shared notes board for the fridge or the kitchen counter, on a jailbroken 2022
-Kindle Scribe. See [kindle/](kindle/README.md) for how to install and build it.
+A shared notes board and a clock for the fridge or the kitchen counter, on a
+jailbroken 2022 Kindle Scribe. See [kindle/](kindle/README.md) for how to install and build it.
 
 ## License
 
