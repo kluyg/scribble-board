@@ -1,7 +1,8 @@
 //! The notes, kept as files that can be read without this app.
 //!
 //! Each note is `<id>.json`. A handwritten one also has its picture next to it
-//! in `<id>.png`, in black and white.
+//! in `<id>.png`, in black and white. The file `last-opened` has the id of the
+//! note that was opened last.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, Write};
@@ -32,9 +33,12 @@ pub struct Note {
     pub content: Content,
 }
 
+const LAST_OPENED: &str = "last-opened";
+
 pub struct Store {
     dir: PathBuf,
     notes: Vec<Note>,
+    last_opened: Option<String>,
     /// Files that are there but couldn't be read. They are left alone.
     pub unreadable: usize,
 }
@@ -45,6 +49,8 @@ impl Store {
         let mut store = Self {
             dir: dir.to_owned(),
             notes: Vec::new(),
+            // Without it the newest note is shown, so it is no problem if it's gone.
+            last_opened: fs::read_to_string(dir.join(LAST_OPENED)).ok(),
             unreadable: 0,
         };
         for entry in fs::read_dir(dir)? {
@@ -73,6 +79,23 @@ impl Store {
 
     pub fn get(&self, id: &str) -> Option<&Note> {
         self.notes.iter().find(|note| note.id == id)
+    }
+
+    /// The note that was opened last, or the first one if that is gone.
+    pub fn last_opened(&self) -> Option<&Note> {
+        self.last_opened
+            .as_deref()
+            .and_then(|id| self.get(id))
+            .or(self.notes.first())
+    }
+
+    /// Counts even if it can't be saved, until the app is closed.
+    pub fn set_last_opened(&mut self, id: &str) -> io::Result<()> {
+        if self.last_opened.as_deref() == Some(id) {
+            return Ok(());
+        }
+        self.last_opened = Some(id.to_owned());
+        write_file(&self.dir.join(LAST_OPENED), id.as_bytes())
     }
 
     pub fn add_typed(&mut self, text: &str) -> io::Result<String> {
@@ -263,6 +286,23 @@ mod tests {
         let ids: Vec<_> = (0..5).map(|n| store.add_typed(&n.to_string()).unwrap()).collect();
         let shown: Vec<_> = store.notes().iter().map(|n| n.id.clone()).collect();
         assert!(shown.iter().eq(ids.iter().rev()), "{shown:?}");
+    }
+
+    #[test]
+    fn remembers_the_last_opened_note() {
+        let dir = TempDir::new();
+        let mut store = Store::open(&dir.0).unwrap();
+        assert_eq!(store.last_opened(), None);
+        let ids: Vec<_> = (0..3).map(|n| store.add_typed(&n.to_string()).unwrap()).collect();
+        assert_eq!(store.last_opened().unwrap().id, ids[2], "the newest to begin with");
+        store.set_last_opened(&ids[0]).unwrap();
+        store.set_done(&ids[0], true).unwrap();
+
+        let mut store = Store::open(&dir.0).unwrap();
+        assert_eq!((store.notes().len(), store.unreadable), (3, 0));
+        assert_eq!(store.last_opened().unwrap().id, ids[0]);
+        store.delete(&ids[0]).unwrap();
+        assert_eq!(store.last_opened().unwrap().id, ids[2]);
     }
 
     #[test]

@@ -13,9 +13,6 @@ use crate::settings::Settings;
 use crate::time::Local;
 use crate::{AppWindow, Card, Confirm, Screen, Tool};
 
-/// Both layouts show this many notes: 2 x 3 in portrait, 3 x 2 in landscape.
-pub const NOTES_PER_PAGE: usize = 6;
-
 /// The parts of the Kindle that the board needs. Tests use a stand-in.
 pub trait Panel {
     fn load(&self, drawing: Drawing);
@@ -136,6 +133,11 @@ impl Board {
         });
         on!(on_new_typed, |board| board.edit(None, Before::Typed(String::new())));
         on!(on_new_drawn, |board| board.edit(None, Before::Drawn(Drawing::new(DRAWING_SIDE))));
+        on!(on_show_big, |board, id| {
+            board.opened(&id);
+            board.show_cards();
+            board.panel.refresh();
+        });
         on!(on_open, |board, id| board.open(&id));
         on!(on_toggle_done, |board, id| board.toggle_done(&id));
         on!(on_turn_page, |board, by| board.turn_page(by));
@@ -163,6 +165,13 @@ impl Board {
     fn problem(&self, what: &str, error: &std::io::Error) {
         log::error!("{what}: {error}");
         self.app().set_problem(format!("{what}: {error}").into());
+    }
+
+    /// Make this the big note on the board.
+    fn opened(&self, id: &str) {
+        if let Err(error) = self.store.borrow_mut().set_last_opened(id) {
+            log::error!("can't save which note was opened last: {error}");
+        }
     }
 
     fn open(&self, id: &str) {
@@ -204,39 +213,48 @@ impl Board {
     /// Save the open note. An empty one is removed instead. Without an open note
     /// there is nothing to do, which also counts as success.
     fn save(&self) -> std::io::Result<()> {
+        if let Some(id) = self.save_open()? {
+            self.page.set(0);
+            self.opened(&id);
+        }
+        Ok(())
+    }
+
+    /// Returns the id if this made a new note.
+    fn save_open(&self) -> std::io::Result<Option<String>> {
         let mut open = self.open.borrow_mut();
         let Some(Open { id, before }) = open.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         let mut store = self.store.borrow_mut();
         let saved = match before {
             Before::Typed(before) => {
                 let text = self.app().get_draft();
                 match id.as_deref() {
-                    None if text.trim().is_empty() => Ok(()),
-                    None => store.add_typed(&text).map(|_| self.page.set(0)),
-                    Some(id) if text.trim().is_empty() => store.delete(id),
-                    Some(_) if text == before.as_str() => Ok(()),
-                    Some(id) => store.set_text(id, &text),
+                    None if text.trim().is_empty() => Ok(None),
+                    None => store.add_typed(&text).map(Some),
+                    Some(id) if text.trim().is_empty() => store.delete(id).map(|()| None),
+                    Some(_) if text == before.as_str() => Ok(None),
+                    Some(id) => store.set_text(id, &text).map(|()| None),
                 }
             }
             Before::Drawn(before) => {
                 let drawing = self.panel.drawing();
                 match id.as_deref() {
-                    None if drawing.is_blank() => Ok(()),
-                    None => store.add_drawn(&drawing).map(|_| self.page.set(0)),
-                    Some(id) if drawing.is_blank() => store.delete(id),
-                    Some(_) if drawing == *before => Ok(()),
+                    None if drawing.is_blank() => Ok(None),
+                    None => store.add_drawn(&drawing).map(Some),
+                    Some(id) if drawing.is_blank() => store.delete(id).map(|()| None),
+                    Some(_) if drawing == *before => Ok(None),
                     Some(id) => {
                         self.thumbnails.borrow_mut().remove(id);
-                        store.set_drawing(id, &drawing)
+                        store.set_drawing(id, &drawing).map(|()| None)
                     }
                 }
             }
         };
-        saved?;
+        let new = saved?;
         *open = None;
-        Ok(())
+        Ok(new)
     }
 
     /// Save and go back to the board. If saving fails the note stays open, so that
@@ -292,21 +310,31 @@ impl Board {
     fn show_cards(&self) {
         let app = self.app();
         let store = self.store.borrow();
-        let notes = store.notes();
-        let pages = notes.len().div_ceil(NOTES_PER_PAGE).max(1);
-        self.page.set(self.page.get().min(pages - 1));
-        let cards: Vec<Card> = notes
+        let big = store.last_opened();
+        app.set_big_card(match big {
+            Some(note) => self.card(&store, note, app.get_big_picture_side()),
+            None => Card::default(),
+        });
+        let others: Vec<&Note> = store
+            .notes()
             .iter()
-            .skip(self.page.get() * NOTES_PER_PAGE)
-            .take(NOTES_PER_PAGE)
-            .map(|note| self.card(&store, note))
+            .filter(|note| big.is_none_or(|big| big.id != note.id))
+            .collect();
+        let per_page = app.get_cards_per_page().max(1) as usize;
+        let pages = others.len().div_ceil(per_page).max(1);
+        self.page.set(self.page.get().min(pages - 1));
+        let cards: Vec<Card> = others
+            .iter()
+            .skip(self.page.get() * per_page)
+            .take(per_page)
+            .map(|note| self.card(&store, note, app.get_picture_side()))
             .collect();
         app.set_cards(ModelRc::new(VecModel::from(cards)));
         app.set_page(self.page.get() as i32);
         app.set_pages(pages as i32);
     }
 
-    fn card(&self, store: &Store, note: &Note) -> Card {
+    fn card(&self, store: &Store, note: &Note, picture_side: f32) -> Card {
         let mut card = Card {
             id: note.id.as_str().into(),
             done: note.done,
@@ -319,7 +347,7 @@ impl Board {
         };
         match &note.content {
             Content::Typed { text } => card.text = text.trim().into(),
-            Content::Drawn => match self.thumbnail(store, note) {
+            Content::Drawn => match self.thumbnail(store, note, picture_side.max(1.0) as u32) {
                 Ok(image) => {
                     card.drawn = true;
                     card.picture = image;
@@ -333,8 +361,7 @@ impl Board {
         card
     }
 
-    fn thumbnail(&self, store: &Store, note: &Note) -> std::io::Result<Image> {
-        let side = self.app().get_picture_side().max(1.0) as u32;
+    fn thumbnail(&self, store: &Store, note: &Note, side: u32) -> std::io::Result<Image> {
         let mut thumbnails = self.thumbnails.borrow_mut();
         if let Some(known) = thumbnails.get(&note.id)
             && (known.side, known.done) == (side, note.done)
