@@ -8,14 +8,30 @@ the pen. It is written in Rust with [Slint](https://slint.dev).
 
 ## Install
 
-You need a jailbroken Scribe with KUAL, or one that runs `.sh` files from the
-library.
+You need a jailbroken Scribe with KOReader, or one that runs `.sh` files from
+the library.
 
 1. Connect the Scribe by USB.
-2. Unzip `scribe-test.zip` and copy the `extensions` and `documents` folders
-   to the top level of the Kindle drive. Merge them with the folders there.
+2. Unzip `scribe-test.zip`. Put `scribe-test` in the Kindle's `extensions`
+   folder and `scribe-test.sh` in its `documents` folder. Don't drag the outer
+   folders across: on a Mac, choosing "Replace" would delete what is in them.
 3. Eject the Kindle and unplug it.
-4. Hold it upright, then open **Scribe test** from KUAL or from the library.
+
+## Start
+
+Hold the Kindle upright, then use whichever of these works.
+
+**From KOReader:** open the `documents` folder in its file browser, hold your
+finger on `scribe-test.sh` and choose **Execute shell script**. Then exit
+KOReader within 5 minutes. The test app opens a few seconds later. It can't run
+while KOReader is open, because KOReader takes touch and the pen for itself.
+
+**From the library:** tap **Scribe test**. This needs the jailbreak hotfix to be
+active.
+
+**From KUAL:** choose **Scribe test**. Kindle Modding says KUAL
+[isn't supported](https://kindlemodding.org/jailbreaking/faq/migration.html)
+from firmware 5.19.4.
 
 To remove it, delete `extensions/scribe-test` and `documents/scribe-test.sh`.
 
