@@ -14,13 +14,58 @@ export struct Card {
     date: string,
 }
 
+// Text in the largest of a few sizes at which all of it fits.
+component FittingText inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color;
+    in property <length> largest;
+
+    shown := Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: large.preferred-height <= root.height ? large.font-size
+            : medium.preferred-height <= root.height ? medium.font-size
+            : small.preferred-height <= root.height ? small.font-size : root.largest * 0.36;
+        color: root.text-color;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    // Only there to be measured.
+    large := Text {
+        visible: false;
+        width: 100%;
+        text: root.text;
+        font-size: root.largest;
+        wrap: word-wrap;
+    }
+    medium := Text {
+        visible: false;
+        width: 100%;
+        text: root.text;
+        font-size: root.largest * 0.7;
+        wrap: word-wrap;
+    }
+    small := Text {
+        visible: false;
+        width: 100%;
+        text: root.text;
+        font-size: root.largest * 0.5;
+        wrap: word-wrap;
+    }
+}
+
 component NoteCard inherits Rectangle {
     in property <Card> card;
     in property <length> unit;
     in property <length> strip;
     in property <length> picture-side;
+    // The big note, rather than one of the small ones.
+    in property <bool> big;
     callback open();
     callback toggle-done();
+
+    property <length> pad: (root.big ? 24 : 10) * root.unit;
 
     border-width: 2px;
     border-color: black;
@@ -30,22 +75,20 @@ component NoteCard inherits Rectangle {
 
     if root.card.drawn: Image {
         x: (parent.width - self.width) / 2;
-        y: 4 * root.unit;
+        y: (parent.height - root.strip - self.height) / 2;
         width: root.picture-side;
         height: root.picture-side;
         source: root.card.picture;
     }
-    if !root.card.drawn: Text {
-        x: 16 * root.unit;
-        y: 14 * root.unit;
-        width: parent.width - 32 * root.unit;
-        height: parent.height - root.strip - 18 * root.unit;
+    if !root.card.drawn: FittingText {
+        x: root.pad;
+        y: root.pad;
+        width: parent.width - 2 * root.pad;
+        height: parent.height - root.strip - root.pad;
         text: root.card.text;
         // A few words can be read from across the kitchen.
-        font-size: (root.card.text.character-count <= 40 ? 40 : root.card.text.character-count <= 120 ? 30 : 23) * root.unit;
-        color: root.card.done ? #888888 : black;
-        wrap: word-wrap;
-        overflow: elide;
+        largest: (root.big ? 80 : 34) * root.unit;
+        text-color: root.card.done ? #888888 : black;
     }
     TouchArea {
         height: parent.height - root.strip;
@@ -58,12 +101,12 @@ component NoteCard inherits Rectangle {
         height: root.strip;
         CheckBox {
             unit: root.unit;
-            x: 12 * root.unit;
-            width: 32 * root.unit;
-            height: 32 * root.unit;
+            x: (root.big ? 12 : 8) * root.unit;
+            width: (root.big ? 32 : 26) * root.unit;
+            height: self.width;
             checked: root.card.done;
         }
-        Text {
+        if root.big: Text {
             x: 54 * root.unit;
             height: 100%;
             text: "Done";
@@ -72,10 +115,10 @@ component NoteCard inherits Rectangle {
             vertical-alignment: center;
         }
         Text {
-            x: parent.width - self.width - 14 * root.unit;
+            x: parent.width - self.width - (root.big ? 14 : 8) * root.unit;
             height: 100%;
             text: root.card.date;
-            font-size: 17 * root.unit;
+            font-size: (root.big ? 17 : 15) * root.unit;
             color: #444444;
             vertical-alignment: center;
         }
@@ -180,6 +223,9 @@ export component AppWindow inherits Window {
     in property <bool> twelve-hour;
     // The clock is on its own, and only the power button is sure to bring it back.
     in property <bool> clock-resting;
+    // The note opened last. Without any notes its id is empty.
+    in property <Card> big-card;
+    // A page of the other notes.
     in property <[Card]> cards;
     in property <int> page;
     in property <int> pages: 1;
@@ -198,8 +244,11 @@ export component AppWindow inherits Window {
     out property <length> canvas-y: root.wide ? root.canvas-margin : root.height - root.canvas-margin - root.canvas-side;
     property <length> canvas-margin: (min(root.width, root.height) - root.canvas-side) / 2;
     property <length> canvas-side: 880 * root.unit;
-    // Width and height of the small copies on the board.
-    out property <length> picture-side: min(root.card-width - 8 * root.unit, root.card-height - root.strip - 6 * root.unit);
+    // Width and height of the drawings on the board.
+    out property <length> big-picture-side: min(root.big-width - 8 * root.unit, root.big-height - root.strip - 6 * root.unit);
+    out property <length> picture-side: min(root.card-width - 8 * root.unit, root.card-height - root.small-strip - 6 * root.unit);
+    // How many of the small notes fit.
+    out property <int> cards-per-page: root.columns * root.rows;
 
     callback open-notes();
     callback leave-notes();
@@ -210,6 +259,8 @@ export component AppWindow inherits Window {
     callback choose-twelve-hour(bool);
     callback new-typed();
     callback new-drawn();
+    // Make a small note the big one.
+    callback show-big(string);
     callback open(string);
     callback toggle-done(string);
     callback turn-page(int);
@@ -233,14 +284,28 @@ export component AppWindow inherits Window {
     property <length> strip: 50 * root.unit;
     property <length> header: 72 * root.unit;
     property <length> footer: 52 * root.unit;
-    property <int> columns: root.wide ? 3 : 2;
-    property <int> rows: root.wide ? 2 : 3;
-    property <length> card-width: (root.width - 2 * root.margin - (root.columns - 1) * root.gap) / root.columns;
-    property <length> card-height: (root.height - 2 * root.margin - root.header - root.footer - (root.rows + 1) * root.gap) / root.rows;
+
+    // The big note takes two thirds of the screen: the left in landscape, the top in
+    // portrait. The rest has the small notes and the buttons.
+    property <length> small-strip: 42 * root.unit;
+    property <length> big-width: root.wide ? root.width * 2 / 3 - root.margin : root.width - 2 * root.margin;
+    property <length> big-height: root.wide ? root.height - 2 * root.margin : root.height * 2 / 3 - root.margin;
+    property <length> side-x: root.wide ? root.margin + root.big-width + root.gap : root.margin;
+    property <length> side-width: root.width - root.margin - root.side-x;
+    property <int> columns: root.wide ? 2 : 4;
+    property <int> rows: root.wide ? 3 : 1;
+    property <length> cards-y: root.margin + (root.wide ? root.header : root.big-height) + root.gap;
+    // Below them, landscape has a row for the pages and one for Home. Portrait has
+    // a single row for everything.
+    property <length> cards-height: root.height - root.margin - root.cards-y - (root.wide ? 2 : 1) * (root.footer + root.gap);
+    property <length> card-width: (root.side-width - (root.columns - 1) * root.gap) / root.columns;
+    property <length> card-height: (root.cards-height - (root.rows - 1) * root.gap) / root.rows;
 
     changed canvas-x => { root.layout-changed(); }
     changed canvas-y => { root.layout-changed(); }
+    changed big-picture-side => { root.layout-changed(); }
     changed picture-side => { root.layout-changed(); }
+    changed cards-per-page => { root.layout-changed(); }
     changed confirm => { root.layout-changed(); }
 
     if root.screen == Screen.home: Rectangle {
@@ -415,60 +480,32 @@ export component AppWindow inherits Window {
     }
 
     if root.screen == Screen.board: Rectangle {
-        Text {
-            x: root.margin;
-            y: root.margin;
-            height: root.header;
-            text: "Our notes";
-            font-size: 42 * root.unit;
-            color: black;
-            vertical-alignment: center;
-        }
-        if root.asleep: Text {
-            x: root.width - root.margin - self.width;
-            y: root.margin;
-            height: root.header;
-            text: "Press the power button to leave a note";
-            font-size: 22 * root.unit;
-            color: #444444;
-            vertical-alignment: center;
-        }
-        if !root.asleep: PushButton {
-            unit: root.unit;
-            x: root.width - root.margin - 2 * self.width - root.gap;
-            y: root.margin;
-            width: 200 * root.unit;
-            height: root.header;
-            font-size: 30 * root.unit;
-            label: "Draw";
-            tapped => { root.new-drawn(); }
-        }
-        if !root.asleep: PushButton {
-            unit: root.unit;
-            x: root.width - root.margin - self.width;
-            y: root.margin;
-            width: 200 * root.unit;
-            height: root.header;
-            font-size: 30 * root.unit;
-            label: "Type";
-            tapped => { root.new-typed(); }
-        }
+        property <length> footer-y: root.height - root.margin - root.footer;
+        property <length> home-width: 110 * root.unit;
+        // Draw and Type: above the small notes in landscape, next to Home in portrait.
+        property <length> new-width: root.wide ? (root.side-width - root.gap) / 2 : 130 * root.unit;
+        property <length> new-height: root.wide ? root.header : root.footer;
+        property <length> new-x: root.wide ? root.side-x : root.width - root.margin - self.home-width - 2 * (self.new-width + root.gap);
+        property <length> new-y: root.wide ? root.margin : self.footer-y;
 
-        for card[index] in root.cards: NoteCard {
+        if root.big-card.id != "": NoteCard {
+            big: true;
             unit: root.unit;
             strip: root.strip;
-            picture-side: root.picture-side;
-            card: card;
-            x: root.margin + mod(index, root.columns) * (root.card-width + root.gap);
-            y: root.margin + root.header + root.gap + floor(index / root.columns) * (root.card-height + root.gap);
-            width: root.card-width;
-            height: root.card-height;
-            open => { root.open(card.id); }
-            toggle-done => { root.toggle-done(card.id); }
+            picture-side: root.big-picture-side;
+            card: root.big-card;
+            x: root.margin;
+            y: root.margin;
+            width: root.big-width;
+            height: root.big-height;
+            open => { root.open(root.big-card.id); }
+            toggle-done => { root.toggle-done(root.big-card.id); }
         }
-        if root.cards.length == 0: Text {
-            width: 100%;
-            height: 100%;
+        if root.big-card.id == "": Text {
+            x: root.margin;
+            y: root.margin;
+            width: root.big-width;
+            height: root.big-height;
             text: root.asleep ? "No notes yet" : "No notes yet.\nTap Draw or Type to leave the first one.";
             font-size: 30 * root.unit;
             color: #444444;
@@ -476,54 +513,107 @@ export component AppWindow inherits Window {
             vertical-alignment: center;
         }
 
-        Rectangle {
-            x: root.margin;
-            y: root.height - root.margin - root.footer;
-            width: root.width - 2 * root.margin;
+        for card[index] in root.cards: NoteCard {
+            unit: root.unit;
+            strip: root.small-strip;
+            picture-side: root.picture-side;
+            card: card;
+            x: root.side-x + mod(index, root.columns) * (root.card-width + root.gap);
+            y: root.cards-y + floor(index / root.columns) * (root.card-height + root.gap);
+            width: root.card-width;
+            height: root.card-height;
+            open => { root.show-big(card.id); }
+            toggle-done => { root.toggle-done(card.id); }
+        }
+
+        if root.asleep: Text {
+            x: parent.new-x;
+            y: parent.new-y;
+            width: root.width - root.margin - self.x;
+            height: parent.new-height;
+            text: "Press the power button to leave a note";
+            font-size: 20 * root.unit;
+            color: #444444;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: parent.new-x;
+            y: parent.new-y;
+            width: parent.new-width;
+            height: parent.new-height;
+            font-size: (root.wide ? 30 : 26) * root.unit;
+            label: "Draw";
+            tapped => { root.new-drawn(); }
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: parent.new-x + parent.new-width + root.gap;
+            y: parent.new-y;
+            width: parent.new-width;
+            height: parent.new-height;
+            font-size: (root.wide ? 30 : 26) * root.unit;
+            label: "Type";
+            tapped => { root.new-typed(); }
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.width - root.margin - self.width;
+            y: parent.footer-y;
+            width: parent.home-width;
+            height: root.footer;
+            label: "Home";
+            tapped => { root.leave-notes(); }
+        }
+
+        Text {
+            x: root.side-x;
+            y: parent.footer-y;
+            // A problem gets the room of the page buttons too.
+            width: root.wide ? root.side-width - parent.home-width - root.gap
+                : root.problem != "" ? parent.new-x - root.gap - self.x : 150 * root.unit;
+            height: root.footer;
+            text: root.problem != "" ? root.problem
+                : root.battery < 0 ? ""
+                : root.battery <= 20 ? "Battery low: \{root.battery}%"
+                // This would go stale on a sleeping board.
+                : root.asleep ? "" : "Battery \{root.battery}%";
+            font-size: (root.problem != "" ? 16 : 20) * root.unit;
+            color: black;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.pages > 1 && (root.wide || root.problem == ""): Rectangle {
+            property <length> button-width: 100 * root.unit;
+            x: root.wide ? root.side-x : root.margin + 160 * root.unit;
+            y: parent.footer-y - (root.wide ? root.footer + root.gap : 0px);
+            width: root.wide ? root.side-width : parent.new-x - root.gap - self.x;
             height: root.footer;
             Text {
-                x: 0px;
-                width: root.problem != "" ? parent.width - 130 * root.unit : parent.width / 3;
+                width: 100%;
                 height: 100%;
-                text: root.problem != "" ? root.problem
-                    : root.battery < 0 ? ""
-                    : root.battery <= 20 ? "Battery low: \{root.battery}%"
-                    // This would go stale on a sleeping board.
-                    : root.asleep ? "" : "Battery \{root.battery}%";
-                font-size: 20 * root.unit;
-                color: black;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if root.pages > 1 && root.problem == "": Text {
-                width: 200 * root.unit;
-                height: 100%;
-                text: "Page \{root.page + 1} of \{root.pages}";
+                text: "\{root.page + 1} of \{root.pages}";
                 font-size: 20 * root.unit;
                 color: black;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            if root.pages > 1 && !root.asleep && root.problem == "" && root.page > 0: PushButton {
+            if !root.asleep && root.page > 0: PushButton {
                 unit: root.unit;
-                x: parent.width / 2 - 70 * root.unit - self.width;
-                width: 110 * root.unit;
+                x: 0px;
+                width: parent.button-width;
                 label: "Newer";
                 tapped => { root.turn-page(-1); }
             }
-            if root.pages > 1 && !root.asleep && root.problem == "" && root.page + 1 < root.pages: PushButton {
-                unit: root.unit;
-                x: parent.width / 2 + 70 * root.unit;
-                width: 110 * root.unit;
-                label: "More";
-                tapped => { root.turn-page(1); }
-            }
-            if !root.asleep: PushButton {
+            if !root.asleep && root.page + 1 < root.pages: PushButton {
                 unit: root.unit;
                 x: parent.width - self.width;
-                width: 110 * root.unit;
-                label: "Home";
-                tapped => { root.leave-notes(); }
+                width: parent.button-width;
+                label: "More";
+                tapped => { root.turn-page(1); }
             }
         }
     }

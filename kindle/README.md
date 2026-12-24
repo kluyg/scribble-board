@@ -4,15 +4,17 @@ A helper for the fridge or the kitchen counter, on a jailbroken 2022 Kindle Scri
 Its home screen has a square for each app:
 
 - **Notes**: a shared board. Anyone at home can type a note or draw one with the
-  pen, check it off and delete it. The board stays on the screen while the Kindle
-  sleeps.
+  pen, check it off and delete it. The note opened last fills two thirds of the
+  screen, with the others as small ones beside or below it. Tap a small note to make
+  it the big one, and tap the big one to edit it. The board stays on the screen while
+  the Kindle sleeps.
 - **Clock**: the time and date, kept right on battery.
 - **Settings**: a 24-hour or 12-hour clock, also for the times on notes.
 
 It is written in Rust with [Slint](https://slint.dev).
 
-Made for firmware 5.20.3.0.2, where the notes were tried and work. The home screen,
-the clock and the settings haven't been tried on a Scribe yet.
+Made for firmware 5.20.3.0.2, where it was tried and works, except for the layout
+with one big note. That hasn't been tried on a Scribe yet.
 
 ## Install
 
@@ -66,7 +68,8 @@ The clock shows the Kindle's own time, so set the time and the time zone there.
 
 Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
 so replacing the app keeps them. Each is a `.json` file, and a drawing also has a
-black-and-white `.png` with the same name. To reach them by USB, close the app
+black-and-white `.png` with the same name. The file `last-opened` says which note is
+the big one. To reach them by USB, close the app
 first. While it is open, USB only charges.
 
 Each start writes a new `extensions/scribble-board/log.txt`, which never contains

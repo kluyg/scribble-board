@@ -85,28 +85,66 @@ impl Finger<'_> {
         let (width, height) = self.size();
         self.tap(width * fraction, height - 24.0 - 30.0);
     }
-    /// Counted in reading order.
-    fn card(&self, index: usize, down: f32) {
+    /// Where the part of the board next to or below the big note starts.
+    fn side(&self) -> (f32, f32) {
         let (width, height) = self.size();
-        let (columns, rows) = if width > height { (3, 2) } else { (2, 3) };
-        let card_width = (width - 48.0 + 12.0) / columns as f32;
-        let card_height = (height - 48.0 - 72.0 - 52.0 - 12.0) / rows as f32;
+        if width > height {
+            (width * 2.0 / 3.0 + 12.0, 24.0 + 72.0 + 12.0)
+        } else {
+            (24.0, height * 2.0 / 3.0 + 12.0)
+        }
+    }
+    fn open_big(&self) {
+        self.tap(300.0, 300.0);
+    }
+    fn check_big(&self) {
+        let (width, height) = self.size();
+        let bottom = if width > height { height - 24.0 } else { height * 2.0 / 3.0 };
+        self.tap(60.0, bottom - 25.0);
+    }
+    /// The small notes, counted in reading order.
+    fn small(&self, index: usize, down: f32) {
+        let (width, height) = self.size();
+        let (left, top) = self.side();
+        let (columns, rows, below) =
+            if width > height { (2, 3, 128.0) } else { (4, 1, 64.0) };
+        let card_width = (width - 24.0 - left + 12.0) / columns as f32;
+        let card_height = (height - 24.0 - below - top + 12.0) / rows as f32;
         self.tap(
-            24.0 + card_width * (index % columns) as f32 + 60.0,
-            24.0 + 72.0 + 12.0 + card_height * ((index / columns) as f32) + (card_height - 12.0) * down,
+            left + card_width * (index % columns) as f32 + 40.0,
+            top + card_height * (index / columns) as f32 + (card_height - 12.0) * down,
         );
     }
-    fn open_card(&self, index: usize) {
-        self.card(index, 0.4);
+    fn show_small(&self, index: usize) {
+        self.small(index, 0.4);
     }
-    fn check_card(&self, index: usize) {
-        self.card(index, 0.94);
+    fn check_small(&self, index: usize) {
+        self.small(index, 0.94);
     }
     fn draw_button(&self) {
-        self.tap(self.size().0 - 24.0 - 300.0, 60.0);
+        let (width, height) = self.size();
+        if width > height {
+            self.tap(self.side().0 + 90.0, 60.0);
+        } else {
+            self.tap(width - 353.0, height - 50.0);
+        }
     }
     fn type_button(&self) {
-        self.tap(self.size().0 - 24.0 - 100.0, 60.0);
+        let (width, height) = self.size();
+        if width > height {
+            self.tap(width - 24.0 - 90.0, 60.0);
+        } else {
+            self.tap(width - 211.0, height - 50.0);
+        }
+    }
+    /// More, for the next page of small notes.
+    fn more_button(&self) {
+        let (width, height) = self.size();
+        if width > height {
+            self.tap(width - 74.0, height - 114.0);
+        } else {
+            self.tap(450.0, height - 50.0);
+        }
     }
     /// The buttons next to the canvas, in order.
     fn tool(&self, index: usize) {
@@ -307,14 +345,30 @@ fn using_the_board() {
     assert_eq!(texts(), ["(drawing)", "Hi \n12"]);
 
     // Check it off: it moves behind the others, and back.
-    finger.check_card(0);
+    // The big note stays the big one.
+    let drawing = saved().notes()[0].id.clone();
+    finger.check_big();
     assert_eq!(texts(), ["Hi \n12", "(drawing)"]);
     draw(&window, UPRIGHT, "checked.png");
-    finger.check_card(1);
+    assert_eq!(app.get_big_card().id, drawing);
+    finger.check_big();
     assert_eq!(texts(), ["(drawing)", "Hi \n12"]);
+    // A small one can be checked off without opening it.
+    finger.check_small(0);
+    assert!(saved().notes()[1].done && app.get_big_card().id == drawing);
+    finger.check_small(0);
+    assert!(!saved().notes()[1].done);
 
-    // Edit an existing note.
-    finger.open_card(1);
+    // A tap on a small note makes it the big one, and a tap on that edits it. Leaving
+    // the notes doesn't change which one is big.
+    finger.show_small(0);
+    assert_eq!((app.get_screen(), app.get_big_card().text.as_str()), (Screen::Board, "Hi \n12"));
+    assert_eq!(app.get_cards().row_data(0).unwrap().id, drawing);
+    assert_eq!(saved().last_opened().unwrap().id, app.get_big_card().id.as_str());
+    finger.last_button();
+    finger.tile(0);
+    assert_eq!(app.get_big_card().text, "Hi \n12");
+    finger.open_big();
     assert_eq!(app.get_draft(), "Hi \n12");
     finger.bottom_key(0.21); // 123
     finger.key(2, 0); // 3, at the end of the text
@@ -322,12 +376,15 @@ fn using_the_board() {
     assert_eq!(texts(), ["(drawing)", "Hi \n123"]);
 
     // Open the drawing again: the ink is back. Then delete it.
-    finger.open_card(0);
+    finger.show_small(0);
+    finger.open_big();
     assert!(!panel.drawing().is_blank());
     finger.tool(5);
     finger.answer(true);
     assert_eq!((app.get_screen(), app.get_confirm()), (Screen::Board, Confirm::Nothing));
     assert_eq!(texts(), ["Hi \n123"]);
+    assert_eq!((app.get_big_card().text.as_str(), app.get_cards().row_count()), ("Hi \n123", 0));
+    draw(&window, UPRIGHT, "one-note.png");
 
     // Falling asleep saves what is open and shows the board without buttons.
     finger.draw_button();
@@ -337,6 +394,7 @@ fn using_the_board() {
     assert!(panel.asleep.get() && app.get_asleep() && panel.refreshes.get() > refreshes);
     assert_eq!(app.get_screen(), Screen::Board);
     assert_eq!(texts(), ["(drawing)", "Hi \n123"]);
+    assert!(app.get_big_card().drawn, "a new note is the big one");
     app.invoke_power_changed(false);
     assert!(!panel.asleep.get() && !app.get_asleep());
 
@@ -374,14 +432,15 @@ fn using_the_board() {
     for text in ["Dentist Tuesday 15:30", "Milk\nEggs\nBread"] {
         store.add_typed(text).unwrap();
     }
-    store.add_drawn(&picture).unwrap();
+    let big = store.add_drawn(&picture).unwrap();
+    store.set_last_opened(&big).unwrap();
     let old = store.add_typed("Return library books").unwrap();
     store.set_done(&old, true).unwrap();
     let board = Board::new(&app, panel.clone(), store, settings.clone());
-    assert_eq!((app.get_pages(), app.get_cards().row_count()), (2, 6));
+    assert_eq!((app.get_pages(), app.get_cards().row_count()), (2, 4));
     draw(&window, UPRIGHT, "board.png");
     // The times on notes follow the setting.
-    let date = || app.get_cards().row_data(0).unwrap().date;
+    let date = || app.get_big_card().date;
     assert!(!date().ends_with('M'));
     settings.set_twelve_hour(true).unwrap();
     app.invoke_open_notes();
@@ -389,15 +448,35 @@ fn using_the_board() {
     draw(&window, UPRIGHT, "board-12.png");
     settings.set_twelve_hour(false).unwrap();
     app.invoke_open_notes();
-    let (width, height) = finger.size();
-    finger.tap(width / 2.0 + 120.0, height - 50.0); // More
-    assert_eq!((app.get_page(), app.get_cards().row_count()), (1, 2));
+    finger.more_button();
+    assert_eq!((app.get_page(), app.get_cards().row_count()), (1, 3));
     draw(&window, UPRIGHT, "board-page-2.png");
     board.sleep();
-    assert_eq!(app.get_page(), 0);
+    assert_eq!((app.get_page(), app.get_big_card().id.as_str()), (0, big.as_str()));
     draw(&window, UPRIGHT, "board-asleep.png");
-    board.wake();
     turn(HEIGHT, WIDTH);
+    draw(&window, SIDEWAYS, "board-asleep-landscape.png");
+    board.wake();
+    // Landscape has room for more small notes.
+    assert_eq!((app.get_pages(), app.get_cards().row_count()), (2, 6));
+    finger.more_button();
+    assert_eq!((app.get_page(), app.get_cards().row_count()), (1, 1));
+    app.invoke_open_notes();
+    let long = (0..6).find(|&n| {
+        app.get_cards().row_data(n).unwrap().text.starts_with("Batteries")
+    });
+    finger.show_small(long.unwrap());
+    assert!(app.get_big_card().text.starts_with("Batteries"));
+    draw(&window, SIDEWAYS, "board-text-landscape.png");
+    turn(WIDTH, HEIGHT);
+    app.set_problem("Couldn't save this note: No space left on device (os error 28)".into());
+    draw(&window, UPRIGHT, "board-text.png");
+    turn(HEIGHT, WIDTH);
+    draw(&window, SIDEWAYS, "board-problem-landscape.png");
+    app.set_problem("".into());
+    let drawn = (0..6).find(|&n| app.get_cards().row_data(n).unwrap().id == big.as_str());
+    finger.show_small(drawn.unwrap());
+    assert_eq!(app.get_big_card().id, big);
 
     // Slint must turn the picture the way the Kindle backend expects.
     let one_side = draw(&window, SIDEWAYS, "board-landscape.png");
