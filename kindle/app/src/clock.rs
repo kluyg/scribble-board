@@ -1,9 +1,10 @@
-//! The clock, which stays right for weeks on battery.
+//! Keeps the time on the home screen and in the Clock app right for weeks on battery.
 //!
-//! After a while without a touch it rests: the Kindle suspends, wakes up for each
-//! new minute, draws it and suspends again. The Kindle's power manager, powerd,
-//! can't do that, because it stays awake for about a minute each time. So while the
-//! clock is open powerd is told to keep out, and the clock handles the power button.
+//! After a while without a touch the app rests: it goes back to the home screen,
+//! unless the Clock app is open. Then the Kindle suspends, wakes up for each new
+//! minute, draws it and suspends again. The Kindle's power manager, powerd, can't do
+//! that, because it stays awake for about a minute each time. So powerd is told to
+//! keep out, and the power button is handled here.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,8 +17,16 @@ use crate::settings::Settings;
 use crate::time::Local;
 use crate::{AppWindow, Screen};
 
-/// Rest after this long without a touch.
-const IDLE: Duration = Duration::from_secs(60);
+/// Rest after this long without a touch. The other apps get longer than the clock and
+/// the home screen, and a note that is open longer still, to leave time to think.
+fn idle_limit(screen: Screen) -> Duration {
+    Duration::from_secs(match screen {
+        Screen::Home | Screen::Clock => 60,
+        Screen::Board | Screen::Settings => 2 * 60,
+        Screen::Typing | Screen::Drawing => 5 * 60,
+    })
+}
+
 /// How often to look while awake. The Kindle's clock can also be set meanwhile.
 const CHECK: Duration = Duration::from_secs(5);
 /// Before suspending, so that letting go of the power button doesn't wake it again.
@@ -62,7 +71,7 @@ pub struct Clock {
     machine: Rc<dyn Machine>,
     settings: Rc<Settings>,
     timer: Timer,
-    open: Cell<bool>,
+    /// Whether powerd keeps out.
     held: Cell<bool>,
     resting: Cell<bool>,
     /// The minute on the screen, counted since 1970.
@@ -74,7 +83,7 @@ pub struct Clock {
     /// Attempts to suspend that didn't last, this minute.
     failures: Cell<u32>,
     counts: Counts,
-    /// Whether anything was logged since the clock was opened.
+    /// Whether anything was logged since the clock was started.
     logged: Cell<bool>,
 }
 
@@ -91,7 +100,6 @@ impl Clock {
             machine,
             settings,
             timer: Timer::default(),
-            open: Cell::new(false),
             held: Cell::new(false),
             resting: Cell::new(false),
             shown: Cell::new(0),
@@ -101,21 +109,27 @@ impl Clock {
             counts: Counts::default(),
             logged: Cell::new(false),
         });
-        app.on_open_clock({
-            let clock = Rc::downgrade(&clock);
-            move || {
-                if let Some(clock) = clock.upgrade() {
-                    clock.open();
-                }
-            }
+        macro_rules! on {
+            ($connect:ident, |$clock:ident| $body:expr) => {
+                app.$connect({
+                    let $clock = Rc::downgrade(&clock);
+                    move || {
+                        if let Some($clock) = $clock.upgrade() {
+                            $body;
+                        }
+                    }
+                })
+            };
+        }
+        on!(on_open_clock, |clock| {
+            clock.app().set_screen(Screen::Clock);
+            clock.panel.refresh();
         });
-        app.on_leave_clock({
-            let clock = Rc::downgrade(&clock);
-            move || {
-                if let Some(clock) = clock.upgrade() {
-                    clock.leave();
-                }
-            }
+        on!(on_start_clock, |clock| clock.start());
+        on!(on_stop_clock, |clock| clock.stop());
+        on!(on_update_clock, |clock| {
+            clock.shown.set(0);
+            clock.show_time();
         });
         clock
     }
@@ -124,47 +138,41 @@ impl Clock {
         self.app.upgrade().expect("the window outlives the event loop")
     }
 
-    /// Whether the clock looks after sleeping, instead of powerd.
+    /// Whether this looks after sleeping, instead of powerd.
     pub fn in_charge(&self) -> bool {
-        self.open.get() && self.held.get()
+        self.held.get()
     }
 
     pub fn is_resting(&self) -> bool {
         self.resting.get()
     }
 
-    fn open(self: &Rc<Self>) {
+    /// Keep the time right from now on, and take over from powerd.
+    pub fn start(self: &Rc<Self>) {
         self.held.set(self.machine.hold(true));
         if !self.held.get() {
             log::error!("clock: powerd doesn't keep out, so the clock can't stay up");
         }
-        self.open.set(true);
         self.changed.set(None);
         self.shown.set(0);
         self.logged.set(false);
         self.show_time();
-        self.app().set_screen(Screen::Clock);
-        self.panel.refresh();
         self.wait(CHECK);
     }
 
-    fn leave(self: &Rc<Self>) {
-        if !self.open.get() {
-            return;
-        }
+    /// Leave sleeping to powerd again.
+    pub fn stop(self: &Rc<Self>) {
         self.wake();
-        self.open.set(false);
         self.timer.stop();
         if self.held.take() {
             self.machine.hold(false);
         }
-        self.app().set_screen(Screen::Home);
-        self.panel.refresh();
     }
 
-    /// Hide the button and suspend between minutes.
+    /// Hide the buttons and suspend between minutes.
     fn rest(self: &Rc<Self>) {
         log::info!("clock: resting");
+        self.app().invoke_put_away();
         self.resting.set(true);
         self.failures.set(0);
         self.changed.set(Some(self.machine.uptime()));
@@ -243,7 +251,7 @@ impl Clock {
     fn tick(self: &Rc<Self>) {
         self.show_time();
         if !self.resting.get() {
-            if self.held.get() && self.machine.idle_time() >= IDLE {
+            if self.held.get() && self.machine.idle_time() >= idle_limit(self.app().get_screen()) {
                 return self.rest();
             }
             return self.wait(CHECK);
@@ -270,7 +278,8 @@ impl Clock {
         let (time, half) = local.clock(self.settings.twelve_hour());
         app.set_clock_time(time.into());
         app.set_clock_half(half.into());
-        app.set_clock_day(local.day().into());
+        app.set_clock_weekday(local.weekday().into());
+        app.set_clock_date(local.date().into());
         // Once an hour, clean up what is left of old digits, and note the battery.
         if local.minute() == 0 || !self.logged.replace(true) {
             let battery = self.machine.battery();
@@ -281,7 +290,10 @@ impl Clock {
                 self.counts.suspended.take(),
                 self.counts.failed.take()
             );
-            self.panel.refresh();
+            // Not while someone may be drawing.
+            if matches!(app.get_screen(), Screen::Home | Screen::Clock) {
+                self.panel.refresh();
+            }
         }
     }
 }

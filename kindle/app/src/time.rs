@@ -39,10 +39,14 @@ impl Local {
         (format!("{}:{minute:02}", (hour + 11) % 12 + 1), half)
     }
 
-    /// Like "Thursday, 24 December".
-    pub fn day(&self) -> String {
-        let day = DAYS[self.0.tm_wday.clamp(0, 6) as usize];
-        format!("{day}, {} {}", self.0.tm_mday, self.month())
+    /// Like "Thursday".
+    pub fn weekday(&self) -> &'static str {
+        DAYS[self.0.tm_wday.clamp(0, 6) as usize]
+    }
+
+    /// Like "24 December".
+    pub fn date(&self) -> String {
+        format!("{} {}", self.0.tm_mday, self.month())
     }
 
     /// Like "24 Dec, 18:05" or "24 Dec, 6:05 PM".

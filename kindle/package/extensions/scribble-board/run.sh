@@ -42,7 +42,7 @@ restore() {
     trap - EXIT INT TERM HUP
     [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null
     killall -CONT volumd awesome 2>/dev/null
-    # The clock changes these while it is open. If the app crashed, they are still
+    # The app changes these while it is open. If it crashed, they are still
     # changed.
     lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 2>/dev/null
     [ -n "$CRASHED" ] && [ -n "$LIGHT" ] &&

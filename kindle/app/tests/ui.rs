@@ -52,21 +52,57 @@ impl Finger<'_> {
         let size = self.0.size();
         (size.width as f32 / 2.0, size.height as f32 / 2.0)
     }
-    /// On the home screen, counted in reading order.
-    fn tile(&self, index: usize) {
+    fn home_clock(&self) {
         let (width, height) = self.size();
-        let (x, y) = if width > height {
-            (404.0 * (index as f32 - 1.0), 0.0)
+        self.tap(if width > height { width - 200.0 } else { 200.0 }, 100.0);
+    }
+    fn home_big(&self) {
+        self.tap(300.0, 500.0);
+    }
+    /// The small notes on the home screen, counted in reading order.
+    fn home_small(&self, index: usize, check: bool) {
+        let (width, height) = self.size();
+        let (left, top, columns, row_height) = if width > height {
+            (width * 2.0 / 3.0 + 12.0, 24.0 + 184.0 + 12.0, 2, 262.0)
         } else {
-            ([-200.0, 200.0][index % 2], [-200.0, 200.0][index / 2])
+            (24.0, height - 24.0 - 52.0 - 12.0 - 240.0, 4, 240.0)
         };
-        self.tap(width / 2.0 + x, height / 2.0 + y);
+        let pitch = (width - 24.0 - left + 12.0) / columns as f32;
+        self.tap(
+            left + pitch * (index % columns) as f32 + 40.0,
+            top + (row_height + 12.0) * (index / columns) as f32
+                + if check { row_height - 20.0 } else { 80.0 },
+        );
+    }
+    fn home_all_notes(&self) {
+        let (width, height) = self.size();
+        self.tap(if width > height { width - 190.0 } else { width - 440.0 }, height - 50.0);
+    }
+    fn home_draw(&self) {
+        let (width, height) = self.size();
+        if width > height {
+            self.tap(width - 300.0, height - 24.0 - 52.0 - 12.0 - 36.0);
+        } else {
+            self.tap(width - 310.0, height - 50.0);
+        }
+    }
+    fn home_type(&self) {
+        let (width, height) = self.size();
+        if width > height {
+            self.tap(width - 100.0, height - 24.0 - 52.0 - 12.0 - 36.0);
+        } else {
+            self.tap(width - 180.0, height - 50.0);
+        }
+    }
+    /// The button in Settings that closes the app.
+    fn close_app(&self) {
+        self.tap(200.0, 430.0);
     }
     /// In Settings, below the title.
     fn time_format(&self, twelve_hour: bool) {
         self.tap(if twelve_hour { 600.0 } else { 200.0 }, 230.0);
     }
-    /// Home or Close, in the bottom right corner.
+    /// Home, or Settings on the home screen, in the bottom right corner.
     fn last_button(&self) {
         let (width, height) = self.size();
         self.tap(width - 80.0, height - 50.0);
@@ -193,8 +229,8 @@ fn using_the_board() {
     settings::connect(&app, panel.clone(), settings.clone());
     // Thursday 24 December 2026, 9:41.
     let time = UNIX_EPOCH + Duration::from_secs(1_798_105_260);
-    let machine = Rc::new(FakeMachine::new(awake, time));
-    let _clock = Clock::new(&app, panel.clone(), machine.clone(), settings.clone());
+    let machine = Rc::new(FakeMachine::new(awake.clone(), time));
+    let clock = Clock::new(&app, panel.clone(), machine.clone(), settings.clone());
     // What a restart would find.
     let saved = || Store::open(&dir.0).unwrap();
     let texts = || -> Vec<String> {
@@ -215,68 +251,84 @@ fn using_the_board() {
     turn(WIDTH, HEIGHT);
     window.dispatch_event(WindowEvent::WindowActiveChanged(true));
     app.set_battery(43);
+    clock.start();
     let finger = Finger(&window);
     // The home screen leads to the apps and back.
     assert_eq!(app.get_screen(), Screen::Home);
-    draw(&window, UPRIGHT, "home.png");
+    draw(&window, UPRIGHT, "home-empty.png");
     for (width, height) in [(HEIGHT, WIDTH), (WIDTH, HEIGHT)] {
         turn(width, height);
-        finger.tile(1);
-        assert_eq!((app.get_screen(), machine.held.get()), (Screen::Clock, true));
+        finger.home_clock();
+        assert_eq!(app.get_screen(), Screen::Clock);
         assert_eq!(app.get_clock_time(), "9:41");
-        assert_eq!(app.get_clock_day(), "Thursday, 24 December");
+        assert_eq!(app.get_clock_weekday(), "Thursday");
+        assert_eq!(app.get_clock_date(), "24 December");
         finger.last_button();
-        assert_eq!((app.get_screen(), machine.held.get()), (Screen::Home, false));
-        finger.tile(0);
+        assert_eq!(app.get_screen(), Screen::Home);
+        finger.home_all_notes();
         assert_eq!(app.get_screen(), Screen::Board);
         finger.last_button();
         assert_eq!(app.get_screen(), Screen::Home);
+        finger.home_draw();
+        assert_eq!(app.get_screen(), Screen::Drawing);
+        finger.tool(7);
+        assert_eq!(app.get_screen(), Screen::Home);
 
-        finger.tile(2);
+        // The time follows the setting at once.
+        machine.time.set(time + Duration::from_secs(12 * 3600));
+        finger.last_button();
         assert_eq!((app.get_screen(), app.get_twelve_hour()), (Screen::Settings, false));
         finger.time_format(true);
         assert!(app.get_twelve_hour() && settings.twelve_hour());
-        let name = if width > height { "settings-landscape.png" } else { "settings.png" };
-        draw(&window, if width > height { SIDEWAYS } else { UPRIGHT }, name);
-        finger.last_button();
-        machine.time.set(time + Duration::from_secs(12 * 3600));
-        finger.tile(1);
         assert_eq!((app.get_clock_time().as_str(), app.get_clock_half().as_str()), ("9:41", "PM"));
-        // The widest.
+        let name = if width > height { "settings-landscape.png" } else { "settings.png" };
+        let rotation = if width > height { SIDEWAYS } else { UPRIGHT };
+        draw(&window, rotation, name);
+        finger.last_button();
+        // The widest and longest.
         app.set_clock_time("12:08".into());
+        app.set_clock_weekday("Wednesday".into());
+        app.set_clock_date("30 September".into());
+        let name = if width > height { "home-12-landscape.png" } else { "home-12.png" };
+        draw(&window, rotation, name);
+        finger.home_clock();
         let name = if width > height { "clock-12-landscape.png" } else { "clock-12.png" };
-        draw(&window, if width > height { SIDEWAYS } else { UPRIGHT }, name);
+        draw(&window, rotation, name);
         machine.time.set(time);
         finger.last_button();
-        finger.tile(2);
+        finger.last_button();
         finger.time_format(false);
         assert!(!app.get_twelve_hour() && !settings.twelve_hour());
+        assert_eq!((app.get_clock_time().as_str(), app.get_clock_half().as_str()), ("9:41", ""));
         finger.last_button();
         assert_eq!(app.get_screen(), Screen::Home);
     }
     finger.last_button();
+    finger.close_app();
     assert_eq!(app.get_confirm(), Confirm::Quit);
     draw(&window, UPRIGHT, "close.png");
     finger.answer(false);
+    finger.last_button();
     // The Kindle falling asleep in spite of the clock must not leave a wrong time up.
-    finger.tile(1);
+    finger.home_clock();
     app.invoke_power_changed(true);
-    assert_eq!((app.get_screen(), machine.held.get()), (Screen::Home, false));
-    draw(&window, UPRIGHT, "home-asleep.png");
+    assert_eq!((app.get_screen(), machine.held.get()), (Screen::Board, false));
     app.invoke_power_changed(false);
-    finger.tile(1);
-    // The widest and longest.
+    assert_eq!((app.get_screen(), machine.held.get()), (Screen::Home, true));
+    finger.home_clock();
     app.set_clock_time("20:08".into());
-    app.set_clock_day("Wednesday, 30 September".into());
+    app.set_clock_weekday("Wednesday".into());
+    app.set_clock_date("30 September".into());
     draw(&window, UPRIGHT, "clock.png");
     turn(HEIGHT, WIDTH);
     app.set_clock_resting(true);
     draw(&window, SIDEWAYS, "clock-landscape.png");
     app.set_clock_resting(false);
     finger.last_button();
-    draw(&window, SIDEWAYS, "home-landscape.png");
+    draw(&window, SIDEWAYS, "home-empty-landscape.png");
     turn(WIDTH, HEIGHT);
-    finger.tile(0);
+    app.invoke_update_clock();
+    finger.home_all_notes();
     draw(&window, UPRIGHT, "empty.png");
 
     // Type a note. A new one starts with a capital.
@@ -366,7 +418,7 @@ fn using_the_board() {
     assert_eq!(app.get_cards().row_data(0).unwrap().id, drawing);
     assert_eq!(saved().last_opened().unwrap().id, app.get_big_card().id.as_str());
     finger.last_button();
-    finger.tile(0);
+    finger.home_all_notes();
     assert_eq!(app.get_big_card().text, "Hi \n12");
     finger.open_big();
     assert_eq!(app.get_draft(), "Hi \n12");
@@ -397,6 +449,8 @@ fn using_the_board() {
     assert!(app.get_big_card().drawn, "a new note is the big one");
     app.invoke_power_changed(false);
     assert!(!panel.asleep.get() && !app.get_asleep());
+    assert_eq!(app.get_screen(), Screen::Home);
+    finger.home_all_notes();
 
     // A save that fails keeps the note open instead of losing it.
     finger.type_button();
@@ -411,6 +465,60 @@ fn using_the_board() {
     board.sleep();
     assert_eq!(texts(), ["Q", "(drawing)", "Hi \n123"]);
     board.wake();
+    assert_eq!(app.get_screen(), Screen::Home);
+
+    // After a while without a touch, what is open is saved and the home screen is back.
+    let count = saved().notes().len();
+    let press = || {
+        awake.set(awake.get() + Duration::from_secs(3));
+        clock.power_button(true);
+    };
+    finger.home_type();
+    assert_eq!(app.get_screen(), Screen::Typing);
+    finger.key(0, 0);
+    app.set_confirm(Confirm::DeleteNote);
+    press();
+    assert!(clock.is_resting() && panel.asleep.get());
+    assert_eq!((app.get_screen(), app.get_confirm()), (Screen::Home, Confirm::Nothing));
+    assert_eq!((saved().notes().len(), app.get_big_card().text.as_str()), (count + 1, "Q"));
+    press();
+    assert!(!clock.is_resting() && !panel.asleep.get());
+    // The Clock app stays open.
+    finger.home_clock();
+    press();
+    assert_eq!(app.get_screen(), Screen::Clock);
+    press();
+    finger.last_button();
+    // If saving fails, the note stays open for the next try.
+    finger.home_type();
+    finger.key(1, 0);
+    std::fs::rename(&dir.0, &hidden).unwrap();
+    press();
+    assert_eq!((app.get_screen(), app.get_draft().as_str()), (Screen::Typing, "W"));
+    std::fs::rename(&hidden, &dir.0).unwrap();
+    press();
+    press();
+    assert_eq!((app.get_screen(), app.get_big_card().text.as_str()), (Screen::Home, "W"));
+    assert_eq!(app.get_problem(), "");
+    press();
+
+    // A note started on the home screen leads back there, also when it is deleted.
+    finger.home_draw();
+    heart(&mut panel.drawing.borrow_mut());
+    finger.tool(7);
+    assert_eq!((app.get_screen(), app.get_big_card().drawn), (Screen::Home, true));
+    finger.home_type();
+    finger.tap(100.0, 50.0);
+    finger.answer(true);
+    assert_eq!(app.get_screen(), Screen::Home);
+    // A tap on a note opens it in Notes, as the big one.
+    let small = app.get_cards().row_data(1).unwrap().id;
+    finger.home_small(1, false);
+    assert_eq!((app.get_screen(), app.get_big_card().id), (Screen::Board, small.clone()));
+    finger.last_button();
+    finger.home_big();
+    assert_eq!((app.get_screen(), app.get_big_card().id), (Screen::Board, small));
+    finger.last_button();
 
     // A full board.
     let mut store = saved();
@@ -437,6 +545,30 @@ fn using_the_board() {
     let old = store.add_typed("Return library books").unwrap();
     store.set_done(&old, true).unwrap();
     let board = Board::new(&app, panel.clone(), store, settings.clone());
+    for (width, height, rotation, end) in
+        [(HEIGHT, WIDTH, SIDEWAYS, "-landscape.png"), (WIDTH, HEIGHT, UPRIGHT, ".png")]
+    {
+        turn(width, height);
+        assert_eq!((app.get_screen(), app.get_cards().row_count()), (Screen::Home, 4));
+        draw(&window, rotation, &format!("home{end}"));
+        // The last one can be checked off here too.
+        let last = app.get_cards().row_data(3).unwrap().id;
+        let done = || saved().get(&last).unwrap().done;
+        finger.home_small(3, true);
+        assert!(done());
+        app.invoke_toggle_done(last.clone());
+        assert!(!done());
+        press();
+        draw(&window, rotation, &format!("home-resting{end}"));
+        app.set_battery(15);
+        draw(&window, rotation, &format!("home-resting-low{end}"));
+        press();
+        app.set_problem("Couldn't save this: No space left on device (os error 28)".into());
+        draw(&window, rotation, &format!("home-problem{end}"));
+        app.set_problem("".into());
+        app.set_battery(43);
+    }
+    finger.home_all_notes();
     assert_eq!((app.get_pages(), app.get_cards().row_count()), (2, 4));
     draw(&window, UPRIGHT, "board.png");
     // The times on notes follow the setting.
@@ -453,10 +585,13 @@ fn using_the_board() {
     draw(&window, UPRIGHT, "board-page-2.png");
     board.sleep();
     assert_eq!((app.get_page(), app.get_big_card().id.as_str()), (0, big.as_str()));
+    // Without the clock looking after sleeping, the notes stay up.
+    assert_eq!(app.get_screen(), Screen::Board);
     draw(&window, UPRIGHT, "board-asleep.png");
     turn(HEIGHT, WIDTH);
     draw(&window, SIDEWAYS, "board-asleep-landscape.png");
     board.wake();
+    finger.home_all_notes();
     // Landscape has room for more small notes.
     assert_eq!((app.get_pages(), app.get_cards().row_count()), (2, 6));
     finger.more_button();

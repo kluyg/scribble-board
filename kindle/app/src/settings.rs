@@ -59,19 +59,11 @@ impl Settings {
 pub fn connect(app: &AppWindow, panel: Rc<dyn Panel>, settings: Rc<Settings>) {
     app.set_twelve_hour(settings.twelve_hour());
     app.on_open_settings({
-        let (app, panel) = (app.as_weak(), panel.clone());
+        let (app, panel) = (app.as_weak(), panel);
         move || {
             let Some(app) = app.upgrade() else { return };
             app.set_problem("".into());
             app.set_screen(Screen::Settings);
-            panel.refresh();
-        }
-    });
-    app.on_leave_settings({
-        let app = app.as_weak();
-        move || {
-            let Some(app) = app.upgrade() else { return };
-            app.set_screen(Screen::Home);
             panel.refresh();
         }
     });
@@ -87,6 +79,7 @@ pub fn connect(app: &AppWindow, panel: Rc<dyn Panel>, settings: Rc<Settings>) {
                 }
             });
             app.set_twelve_hour(settings.twelve_hour());
+            app.invoke_update_clock();
         }
     });
 }
