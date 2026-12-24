@@ -1,12 +1,14 @@
 //! Which way up the Kindle is held.
 //!
 //! Touch and pen positions are fixed to the glass, so they have to be turned
-//! whenever the Kindle is held the other way up. The picture is different: the
-//! Kindle's own interface may already have turned the screen before the app
-//! starts, and only turns after that are left to us.
+//! whenever the Kindle is held another way up. The picture is different: the
+//! Kindle's own interface has already turned the screen before the app starts,
+//! and only turns after that are left to us. A log from a Scribe held upside
+//! down confirmed this: the picture was upright without any turn by the app.
 //!
 //! Added for the Scribe test app; not part of upstream slint-backend-kindle.
 
+use crate::ink::Rect;
 use crate::pen::{RawEvent, evio_read};
 
 /// Set by the launcher to what `lipc-get-prop com.lab126.winmgr accelerometer`
@@ -19,38 +21,61 @@ const ABS_X: u32 = 0x00;
 const ABS_PRESSURE: u32 = 0x18;
 const ABS_MT_POSITION_X: u32 = 0x35;
 
-// The motion sensor reports these as "pressure".
-const PORTRAIT_UP: i32 = 15;
-const PORTRAIT_DOWN: i32 = 16;
-
+/// Which edge is on top, compared with the panel's own portrait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Held {
     Up,
     Down,
+    /// Turned a quarter clockwise from `Up`.
+    Clockwise,
+    /// Turned a quarter counterclockwise from `Up`.
+    CounterClockwise,
 }
 
 impl Held {
-    /// On the Scribe, `L` and `R` are reported while the interface is in
-    /// portrait, the same way up as `U` and `D`.
     fn from_window_manager(code: &str) -> Option<Self> {
         match code.trim() {
-            "U" | "L" => Some(Self::Up),
-            "D" | "R" => Some(Self::Down),
+            "U" => Some(Self::Up),
+            "D" => Some(Self::Down),
+            "R" => Some(Self::Clockwise),
+            "L" => Some(Self::CounterClockwise),
             _ => None,
         }
     }
 
-    /// Landscape and flat positions give `None`, which keeps the current side up.
+    /// The motion sensor reports these as "pressure". Lying flat gives `None`,
+    /// which keeps the picture as it is.
     fn from_sensor(value: i32) -> Option<Self> {
         match value {
-            PORTRAIT_UP => Some(Self::Up),
-            PORTRAIT_DOWN => Some(Self::Down),
+            15 => Some(Self::Up),
+            16 => Some(Self::Down),
+            17 => Some(Self::Clockwise),
+            18 => Some(Self::CounterClockwise),
             _ => None,
+        }
+    }
+
+    /// Clockwise turn that puts the picture upright on the panel.
+    fn degrees(self) -> u32 {
+        match self {
+            Self::Up => 0,
+            Self::CounterClockwise => 90,
+            Self::Down => 180,
+            Self::Clockwise => 270,
+        }
+    }
+
+    /// The Scribe's home screen stays in portrait when it is held sideways.
+    /// This is the way up it uses then.
+    fn home_screen(self) -> Self {
+        match self {
+            Self::Up | Self::CounterClockwise => Self::Up,
+            Self::Down | Self::Clockwise => Self::Down,
         }
     }
 }
 
-/// How far the picture and the input are turned, in degrees.
+/// How far the picture and the input are turned, in degrees clockwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Turns {
     /// Turn applied to the picture before it goes to the framebuffer.
@@ -60,29 +85,26 @@ pub(crate) struct Turns {
 }
 
 pub(crate) struct Orientation {
-    launched: Held,
     now: Held,
-    /// Turn the picture needed at launch, on top of what the Kindle did.
-    launch_picture: u32,
+    /// Way up the Kindle had already turned the screen to at launch.
+    screen: Held,
 }
 
 impl Orientation {
-    pub(crate) fn at_launch(launch_picture: u32, sensor: Option<&TurnSensor>) -> Self {
+    pub(crate) fn at_launch(sensor: Option<&TurnSensor>) -> Self {
         let code = std::env::var(HELD_VARIABLE).unwrap_or_default();
         let sensor_value = sensor.and_then(|s| s.current());
         let held = Held::from_window_manager(&code).or(sensor_value.and_then(Held::from_sensor));
         log::info!(
-            "held: window manager {code:?}, sensor {sensor_value:?}, using {held:?}, \
-             picture turned {launch_picture}"
+            "held: window manager {code:?}, sensor {sensor_value:?}, using {held:?}"
         );
-        Self::new(held.unwrap_or(Held::Up), launch_picture)
+        Self::new(held.unwrap_or(Held::Up))
     }
 
-    fn new(launched: Held, launch_picture: u32) -> Self {
+    fn new(launched: Held) -> Self {
         Self {
-            launched,
             now: launched,
-            launch_picture,
+            screen: launched.home_screen(),
         }
     }
 
@@ -94,10 +116,62 @@ impl Orientation {
     /// `app` is the rotation the app asked for. `flip_input` turns touch and pen
     /// by hand, in case the launch orientation was wrong.
     pub(crate) fn turns(&self, app: u32, flip_input: bool) -> Turns {
-        let half = |yes: bool| if yes { 180 } else { 0 };
+        let flip = if flip_input { 180 } else { 0 };
+        let since_launch = self.now.degrees() + 360 - self.screen.degrees();
         Turns {
-            picture: (app + self.launch_picture + half(self.now != self.launched)) % 360,
-            input: (app + half(self.now == Held::Down) + half(flip_input)) % 360,
+            picture: (app + since_launch) % 360,
+            input: (app + self.now.degrees() + flip) % 360,
+        }
+    }
+}
+
+/// Converts between panel pixels and the app's own, for one rotation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct View {
+    pub width: u32,
+    pub height: u32,
+    pub rotation: u32,
+}
+
+impl View {
+    pub(crate) fn to_app(self, x: f32, y: f32) -> (f32, f32) {
+        let (right, bottom) = (self.width as f32 - 1.0, self.height as f32 - 1.0);
+        match self.rotation {
+            90 => (y, right - x),
+            180 => (right - x, bottom - y),
+            270 => (bottom - y, x),
+            _ => (x, y),
+        }
+    }
+
+    fn to_panel(self, x: usize, y: usize) -> (usize, usize) {
+        let (right, bottom) = (self.width as usize - 1, self.height as usize - 1);
+        match self.rotation {
+            90 => (right - y, x),
+            180 => (right - x, bottom - y),
+            270 => (y, bottom - x),
+            _ => (x, y),
+        }
+    }
+
+    /// `rect` must not be empty and must lie on the screen.
+    pub(crate) fn rect_to_panel(self, rect: Rect) -> Rect {
+        let (ax, ay) = self.to_panel(rect.x0, rect.y0);
+        let (bx, by) = self.to_panel(rect.x1 - 1, rect.y1 - 1);
+        Rect {
+            x0: ax.min(bx),
+            y0: ay.min(by),
+            x1: ax.max(bx) + 1,
+            y1: ay.max(by) + 1,
+        }
+    }
+
+    /// Size of the app's window.
+    pub(crate) fn app_size(self) -> (u32, u32) {
+        if self.rotation.is_multiple_of(180) {
+            (self.width, self.height)
+        } else {
+            (self.height, self.width)
         }
     }
 }
@@ -180,51 +254,74 @@ fn is_turn_sensor(axes: u64) -> bool {
 mod tests {
     use super::*;
 
+    const ALL: [Held; 4] = [Held::Up, Held::CounterClockwise, Held::Down, Held::Clockwise];
+
     #[test]
-    fn opened_either_way_up_only_input_is_turned() {
-        let up = Orientation::new(Held::Up, 0);
+    fn opened_in_portrait_only_input_is_turned() {
+        let up = Orientation::new(Held::Up);
         assert_eq!(up.turns(0, false), Turns { picture: 0, input: 0 });
-        let down = Orientation::new(Held::Down, 0);
+        let down = Orientation::new(Held::Down);
         assert_eq!(down.turns(0, false), Turns { picture: 0, input: 180 });
     }
 
     #[test]
-    fn input_is_right_when_the_app_had_to_turn_the_picture_itself() {
-        let down = Orientation::new(Held::Down, 180);
-        assert_eq!(down.turns(0, false), Turns { picture: 180, input: 180 });
+    fn opened_sideways_starts_in_landscape() {
+        let left = Orientation::new(Held::CounterClockwise);
+        assert_eq!(left.turns(0, false), Turns { picture: 90, input: 90 });
+        // The home screen was already upside down, so a quarter turn is left.
+        let right = Orientation::new(Held::Clockwise);
+        assert_eq!(right.turns(0, false), Turns { picture: 90, input: 270 });
     }
 
     #[test]
-    fn turning_over_while_open_turns_picture_and_input() {
-        for (launched, other) in [(Held::Up, Held::Down), (Held::Down, Held::Up)] {
-            let mut orientation = Orientation::new(launched, 0);
-            let before = orientation.turns(0, false);
-            assert!(!orientation.turn_to(launched));
-            assert!(orientation.turn_to(other));
-            let after = orientation.turns(0, false);
-            assert_eq!(after.picture, 180);
-            assert_eq!(after.input, 180 - before.input);
-            assert!(orientation.turn_to(launched));
-            assert_eq!(orientation.turns(0, false), before);
+    fn picture_and_input_stay_together_through_every_turn() {
+        for launched in ALL {
+            let mut orientation = Orientation::new(launched);
+            let screen = launched.home_screen().degrees();
+            for held in ALL {
+                let changed = orientation.now != held;
+                assert_eq!(orientation.turn_to(held), changed);
+                let turns = orientation.turns(0, false);
+                assert_eq!(turns.input, held.degrees());
+                assert_eq!((turns.picture + screen) % 360, turns.input);
+            }
+        }
+    }
+
+    #[test]
+    fn view_round_trips() {
+        for rotation in [0, 90, 180, 270] {
+            let view = View { width: 1860, height: 2480, rotation };
+            let (x, y) = view.to_panel(100, 300);
+            assert_eq!(view.to_app(x as f32, y as f32), (100.0, 300.0));
+            let rect = Rect { x0: 10, y0: 20, x1: 110, y1: 220 };
+            let panel = view.rect_to_panel(rect);
+            let (w, h) = (panel.x1 - panel.x0, panel.y1 - panel.y0);
+            assert_eq!((w, h), if rotation % 180 == 0 { (100, 200) } else { (200, 100) });
+            let (width, height) = view.app_size();
+            let (x, y) = view.to_panel(width as usize - 1, height as usize - 1);
+            assert!(x < 1860 && y < 2480);
         }
     }
 
     #[test]
     fn flipping_by_hand_leaves_the_picture_alone() {
-        let down = Orientation::new(Held::Down, 0);
+        let down = Orientation::new(Held::Down);
         assert_eq!(down.turns(0, true), Turns { picture: 0, input: 0 });
     }
 
     #[test]
     fn reads_orientation_codes() {
         assert_eq!(Held::from_window_manager("U\n"), Some(Held::Up));
-        assert_eq!(Held::from_window_manager("L"), Some(Held::Up));
+        assert_eq!(Held::from_window_manager("L"), Some(Held::CounterClockwise));
         assert_eq!(Held::from_window_manager("D"), Some(Held::Down));
-        assert_eq!(Held::from_window_manager("R"), Some(Held::Down));
+        assert_eq!(Held::from_window_manager("R"), Some(Held::Clockwise));
         assert_eq!(Held::from_window_manager(""), None);
         assert_eq!(Held::from_sensor(15), Some(Held::Up));
         assert_eq!(Held::from_sensor(16), Some(Held::Down));
-        assert_eq!(Held::from_sensor(17), None);
+        assert_eq!(Held::from_sensor(17), Some(Held::Clockwise));
+        assert_eq!(Held::from_sensor(18), Some(Held::CounterClockwise));
+        assert_eq!(Held::from_sensor(20), None);
     }
 
     #[test]

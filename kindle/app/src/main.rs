@@ -42,6 +42,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let backend = backend.clone();
         move || backend.clear_ink()
     });
+    app.on_turn({
+        let backend = backend.clone();
+        let degrees = Cell::new(0);
+        move || {
+            degrees.set((degrees.get() + 90) % 360);
+            log::info!("turned by hand: {}", degrees.get());
+            backend.set_rotation(degrees.get());
+        }
+    });
     app.on_flip_input({
         let backend = backend.clone();
         let flipped = Cell::new(false);
@@ -71,9 +80,10 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // The window gets its size when the event loop starts, so ask afterwards.
-    Timer::single_shot(Duration::from_millis(100), {
+    // Runs again whenever a turn changes the layout.
+    app.on_layout_changed({
         let app = app.as_weak();
+        let backend = backend.clone();
         move || {
             let Some(app) = app.upgrade() else { return };
             backend.set_ink_area(
@@ -92,6 +102,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 )
                 .into(),
             );
+        }
+    });
+    // The window gets its size when the event loop starts, so ask afterwards.
+    Timer::single_shot(Duration::from_millis(100), {
+        let app = app.as_weak();
+        move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_layout_changed();
+            }
         }
     });
     Timer::single_shot(TIME_LIMIT, || {

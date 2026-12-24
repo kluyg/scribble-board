@@ -1,3 +1,4 @@
+use crate::orientation::View;
 use slint::LogicalPosition;
 use slint::platform::software_renderer::MinimalSoftwareWindow;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -16,8 +17,6 @@ struct TouchInputEvent {
 const EVENT_SYNC: u16 = 0;
 const EVENT_ABSOLUTE_AXIS: u16 = 3;
 const SYNC_REPORT: u16 = 0;
-const SINGLE_TOUCH_POSITION_X: u16 = 0x00;
-const PRESSURE_AXIS: u16 = 0x18;
 const TOUCH_SLOT: u16 = 0x2f;
 const TOUCH_POSITION_X: u16 = 0x35;
 const TOUCH_POSITION_Y: u16 = 0x36;
@@ -68,11 +67,10 @@ pub(crate) struct TouchInput {
     pressed: bool,
     /// The current contact is a palm: it began or continued while the pen was near.
     ignored: bool,
-    screen_width: f32,
-    screen_height: f32,
-    /// Rotation to undo, handed over on each poll. The panel's own positions
-    /// never turn, so this isn't always the rotation the picture is drawn with.
-    rotation: u32,
+    /// Turns panel positions into the app's, handed over on each poll. The
+    /// panel's own positions never turn, so this isn't always the rotation the
+    /// picture is drawn with.
+    view: View,
     /// Maximum raw X value reported by the touch controller (from EVIOCGABS).
     max_x: f32,
     /// Maximum raw Y value reported by the touch controller (from EVIOCGABS).
@@ -126,9 +124,11 @@ impl TouchInput {
             y: 0.0,
             pressed: false,
             ignored: false,
-            screen_width: screen_width as f32,
-            screen_height: screen_height as f32,
-            rotation: 0,
+            view: View {
+                width: screen_width,
+                height: screen_height,
+                rotation: 0,
+            },
             max_x,
             max_y,
         })
@@ -182,18 +182,18 @@ impl TouchInput {
     }
 
     /// Read any waiting touch events and forward them to the window as pointer events.
-    pub(crate) fn poll(&mut self, window: &MinimalSoftwareWindow, rotation: u32, pen_near: bool) {
-        self.rotation = rotation;
+    pub(crate) fn poll(&mut self, window: &MinimalSoftwareWindow, view: View, pen_near: bool) {
+        self.view = view;
         while let Some(event) = self.read_event() {
             match (event.kind, event.code) {
                 (EVENT_ABSOLUTE_AXIS, TOUCH_SLOT) => {
                     self.active_slot = event.value;
                 }
                 (EVENT_ABSOLUTE_AXIS, TOUCH_POSITION_X) if self.is_tracked_slot() => {
-                    self.x = (event.value as f32) * self.screen_width / self.max_x;
+                    self.x = (event.value as f32) * self.view.width as f32 / self.max_x;
                 }
                 (EVENT_ABSOLUTE_AXIS, TOUCH_POSITION_Y) if self.is_tracked_slot() => {
-                    self.y = (event.value as f32) * self.screen_height / self.max_y;
+                    self.y = (event.value as f32) * self.view.height as f32 / self.max_y;
                 }
                 (EVENT_ABSOLUTE_AXIS, TOUCH_TRACKING_ID) => {
                     if event.value == -1 {
@@ -281,13 +281,7 @@ impl TouchInput {
     }
 
     fn logical_position(&self) -> LogicalPosition {
-        let (x, y) = undo_rotation(
-            self.x,
-            self.y,
-            self.screen_width,
-            self.screen_height,
-            self.rotation,
-        );
+        let (x, y) = self.view.to_app(self.x, self.y);
         LogicalPosition::new(x, y)
     }
 }
@@ -297,80 +291,5 @@ impl Drop for TouchInput {
         // Release the exclusive grab before closing
         unsafe { libc::ioctl(self.file_descriptor, EVIOCGRAB as _, 0 as libc::c_int) };
         unsafe { libc::close(self.file_descriptor) };
-    }
-}
-
-pub(crate) fn has_accelerometer() -> bool {
-    std::fs::read_to_string("/proc/bus/input/devices")
-        .is_ok_and(|devices| lists_accelerometer(&devices))
-}
-
-fn lists_accelerometer(proc_devices: &str) -> bool {
-    proc_devices
-        .lines()
-        .filter_map(|line| line.strip_prefix("B: ABS="))
-        .any(|hex_words| {
-            let axes = hex_words.split_whitespace().fold(0u64, |axes, word| {
-                axes << 32 | u64::from_str_radix(word, 16).unwrap_or(0)
-            });
-            let reports = |axis: u16| axes & (1 << axis) != 0;
-            reports(PRESSURE_AXIS)
-                && !reports(SINGLE_TOUCH_POSITION_X)
-                && !reports(TOUCH_POSITION_X)
-        })
-}
-
-/// Slint rotates pixels on the way out but expects pointer events in the
-/// un-rotated logical frame, and it exposes no inverse of its rotation, so
-/// the mapping from panel pixel back to the app's frame has to live here.
-fn undo_rotation(x: f32, y: f32, panel_width: f32, panel_height: f32, rotation: u32) -> (f32, f32) {
-    match rotation {
-        90 => (y, panel_width - x),
-        180 => (panel_width - x, panel_height - y),
-        270 => (panel_height - y, x),
-        _ => (x, y),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{lists_accelerometer, undo_rotation};
-
-    #[test]
-    fn undo_rotation_inverts_slints_rendering_rotation() {
-        // Inputs are where Slint's clockwise RenderingRotation puts app pixel
-        // (100, 300) on a portrait 1072x1448 panel.
-        let (panel_width, panel_height) = (1072.0, 1448.0);
-        assert_eq!(
-            undo_rotation(100.0, 300.0, panel_width, panel_height, 0),
-            (100.0, 300.0)
-        );
-        assert_eq!(
-            undo_rotation(panel_width - 300.0, 100.0, panel_width, panel_height, 90),
-            (100.0, 300.0)
-        );
-        assert_eq!(
-            undo_rotation(
-                panel_width - 100.0,
-                panel_height - 300.0,
-                panel_width,
-                panel_height,
-                180
-            ),
-            (100.0, 300.0)
-        );
-        assert_eq!(
-            undo_rotation(300.0, panel_height - 100.0, panel_width, panel_height, 270),
-            (100.0, 300.0)
-        );
-    }
-
-    #[test]
-    fn accelerometer_is_a_pressure_only_device() {
-        assert!(lists_accelerometer("B: ABS=1000000\n"));
-        // Touchscreen: pressure plus multitouch positions.
-        assert!(!lists_accelerometer("B: ABS=260000 1000000\n"));
-        // Pen: pressure plus x/y.
-        assert!(!lists_accelerometer("B: ABS=1000003\n"));
     }
 }

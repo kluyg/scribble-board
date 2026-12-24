@@ -38,6 +38,8 @@ export component AppWindow inherits Window {
     callback key(string);
     callback clear-ink();
     callback flip-input();
+    callback turn();
+    callback layout-changed();
     callback quit();
 
     title: "Scribe test";
@@ -45,26 +47,63 @@ export component AppWindow inherits Window {
     default-font-size: 18 * root.unit;
     forward-focus: input;
 
-    VerticalLayout {
-        padding: 24 * root.unit;
-        spacing: 14 * root.unit;
+    // Placed by hand rather than by layouts, so that turning the Scribe moves
+    // the same text field and drawing area instead of creating new ones.
+    property <bool> wide: root.width > root.height;
+    property <length> margin: 24 * root.unit;
+    property <length> gap: 14 * root.unit;
+    property <length> inner-width: root.width - 2 * root.margin;
+    property <length> top: root.margin + 98 * root.unit;
+    property <length> bottom: keyboard.y - root.gap;
 
-        HorizontalLayout {
-            height: 48 * root.unit;
-            Text {
-                text: "Scribe test";
-                font-size: 34 * root.unit;
-                color: black;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            PushButton { unit: root.unit; label: "Quit"; tapped => { root.quit(); } }
+    // Tell the app when a turn has moved the drawing area.
+    changed ink-x => { root.layout-changed(); }
+    changed ink-y => { root.layout-changed(); }
+    changed ink-width => { root.layout-changed(); }
+    changed ink-height => { root.layout-changed(); }
+
+    HorizontalLayout {
+        x: root.margin;
+        y: root.margin;
+        width: root.inner-width;
+        height: 48 * root.unit;
+        spacing: 12 * root.unit;
+        Text {
+            text: "Scribe test";
+            font-size: 34 * root.unit;
+            color: black;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
         }
-        Text { text: root.status; color: black; wrap: word-wrap; }
+        PushButton { unit: root.unit; label: "Turn"; tapped => { root.turn(); } }
+        PushButton { unit: root.unit; label: "Quit"; tapped => { root.quit(); } }
+    }
+    Text {
+        x: root.margin;
+        y: root.margin + 62 * root.unit;
+        width: root.inner-width;
+        text: root.status;
+        color: black;
+    }
 
-        Text { text: "1. Type here with the keyboard below"; font-size: 22 * root.unit; color: black; }
+    notes := Rectangle {
+        x: root.margin;
+        y: root.top;
+        width: root.wide ? root.inner-width * 0.42 : root.inner-width;
+        height: root.wide ? root.bottom - self.y : 230 * root.unit;
+        Text {
+            x: 0px;
+            y: 0px;
+            height: (root.wide ? 48 : 26) * root.unit;
+            vertical-alignment: center;
+            text: "1. Type here with the keyboard below";
+            font-size: 22 * root.unit;
+            color: black;
+        }
         Rectangle {
-            height: 190 * root.unit;
+            // In landscape, line up with the drawing area next to it.
+            y: (root.wide ? 94 : 40) * root.unit;
+            height: parent.height - self.y;
             border-width: 2px;
             border-color: black;
             clip: true;
@@ -80,8 +119,15 @@ export component AppWindow inherits Window {
                 text-cursor-width: 2 * root.unit;
             }
         }
+    }
 
+    Rectangle {
+        x: root.wide ? notes.x + notes.width + 24 * root.unit : root.margin;
+        y: root.wide ? root.top : notes.y + notes.height + root.gap;
+        width: root.width - root.margin - self.x;
+        height: root.bottom - self.y;
         HorizontalLayout {
+            y: 0px;
             height: 48 * root.unit;
             spacing: 12 * root.unit;
             Text {
@@ -94,9 +140,17 @@ export component AppWindow inherits Window {
             PushButton { unit: root.unit; label: "Flip input"; tapped => { root.flip-input(); } }
             PushButton { unit: root.unit; label: "Clear"; tapped => { root.clear-ink(); } }
         }
-        Text { text: "Pen: " + root.pen-status; color: black; }
+        Text {
+            x: 0px;
+            y: 60 * root.unit;
+            width: parent.width;
+            text: "Pen: " + root.pen-status;
+            color: black;
+            overflow: elide;
+        }
         Rectangle {
-            vertical-stretch: 1;
+            y: 94 * root.unit;
+            height: parent.height - self.y;
             border-width: 2px;
             border-color: black;
             // Ink stays inside the border.
@@ -107,11 +161,14 @@ export component AppWindow inherits Window {
                 height: parent.height - 8px;
             }
         }
+    }
 
-        Keyboard {
-            unit: root.unit;
-            height: 290 * root.unit;
-            key(text) => { root.key(text); }
-        }
+    keyboard := Keyboard {
+        unit: root.unit;
+        x: root.margin;
+        y: root.height - root.margin - self.height;
+        width: root.inner-width;
+        height: (root.wide ? 250 : 290) * root.unit;
+        key(text) => { root.key(text); }
     }
 }

@@ -14,10 +14,10 @@ use slint::platform::{EventLoopProxy, Platform, PlatformError, WindowAdapter};
 
 use crate::framebuffer::Framebuffer;
 use crate::power::{arm_wakealarm, find_wakealarm, suspend_to_mem};
-use crate::touch::{TouchInput, has_accelerometer};
+use crate::touch::TouchInput;
 use crate::wakeup::{self, KindleEventLoopProxy, Queue, Wakeup};
 use crate::ink::{InkLayer, Rect};
-use crate::orientation::{Orientation, TurnSensor};
+use crate::orientation::{Orientation, TurnSensor, View};
 use crate::pen::{PenInput, PenSample};
 use crate::{OnWakeCallback, PenControl, StrokeInfo, WakeSchedule};
 
@@ -158,17 +158,17 @@ impl Platform for KindlePlatform {
         let mut gray_buffer = vec![0u8; width];
 
         let mut turn_sensor = TurnSensor::open();
-        let mut orientation = Orientation::at_launch(launch_render_offset(), turn_sensor.as_ref());
-        // 90 or 270 rotated window is landscape mode
+        let mut orientation = Orientation::at_launch(turn_sensor.as_ref());
         let (panel_width, panel_height) = (frame_buffer.width, frame_buffer.height);
-        let window_size = |picture_rotation: u32| {
-            if picture_rotation.is_multiple_of(180) {
-                slint::PhysicalSize::new(panel_width, panel_height)
-            } else {
-                slint::PhysicalSize::new(panel_height, panel_width)
-            }
+        let view = |rotation: u32| View {
+            width: panel_width,
+            height: panel_height,
+            rotation,
         };
-        let flip = |x: f32, y: f32| (panel_width as f32 - 1.0 - x, panel_height as f32 - 1.0 - y);
+        let window_size = |picture_rotation: u32| {
+            let (width, height) = view(picture_rotation).app_size();
+            slint::PhysicalSize::new(width, height)
+        };
         let mut applied_rotation = orientation
             .turns(self.rotation.load(Ordering::Relaxed), false)
             .picture;
@@ -297,21 +297,20 @@ impl Platform for KindlePlatform {
                 && orientation.turn_to(held)
             {
                 log::info!("held: turned to {held:?}");
-                // Don't carry a stroke or a tap over to the other end.
+                // Don't carry a stroke or a tap over to somewhere else.
                 if matches!(stroke, Stroke::Pointer) {
                     let _ = self
                         .window
                         .dispatch_event_with_result(WindowEvent::PointerExited);
                 }
                 stroke = Stroke::None;
-                ink.turn_over();
+                ink.lift();
                 self.window.request_redraw();
             }
             let turns = orientation.turns(
                 self.rotation.load(Ordering::Relaxed),
                 self.pen.flip_input.get(),
             );
-            let (input_flipped, picture_flipped) = (turns.input == 180, turns.picture == 180);
 
             pen_samples.clear();
             if let Some(pen) = pen_input.as_mut() {
@@ -320,17 +319,12 @@ impl Platform for KindlePlatform {
             let batch_start = Instant::now();
             let mut changed: Option<Rect> = None;
             for sample in &pen_samples {
-                let (x, y) = if input_flipped {
-                    flip(sample.x, sample.y)
-                } else {
-                    (sample.x, sample.y)
-                };
-                let (panel_x, panel_y) = if picture_flipped { flip(x, y) } else { (x, y) };
+                let (x, y) = view(turns.input).to_app(sample.x, sample.y);
                 let position = LogicalPosition::new(x, y);
                 let button = PointerEventButton::Left;
 
                 if sample.touching && matches!(stroke, Stroke::None) {
-                    stroke = if ink.area().is_some_and(|a| a.contains(panel_x, panel_y)) {
+                    stroke = if ink.area().is_some_and(|a| a.contains(x, y)) {
                         Stroke::Ink(Instant::now(), StrokeInfo::default())
                     } else {
                         let _ = self.window.dispatch_event_with_result(
@@ -345,7 +339,7 @@ impl Platform for KindlePlatform {
                         info.max_pressure = info.max_pressure.max(sample.pressure);
                         info.eraser |= sample.eraser;
                         let dirty =
-                            ink.stroke_to(panel_x, panel_y, sample.pressure, sample.eraser);
+                            ink.stroke_to(x, y, sample.pressure, sample.eraser);
                         changed = match (changed, dirty) {
                             (Some(a), Some(b)) => Some(a.union(b)),
                             (a, b) => a.or(b),
@@ -375,7 +369,8 @@ impl Platform for KindlePlatform {
                 }
             }
             if let Some(rect) = changed {
-                draw_ink(&mut frame_buffer, &ink, &rgb_buffer, rect);
+                let rect = view(applied_rotation).rect_to_panel(rect);
+                draw_ink(&mut frame_buffer, &ink, &rgb_buffer, view(applied_rotation), rect);
                 frame_buffer.refresh_ink(rect);
                 if let Stroke::Ink(_, info) = &mut stroke {
                     info.updates += 1;
@@ -384,14 +379,26 @@ impl Platform for KindlePlatform {
             }
 
             let pen_near = pen_input.as_ref().is_some_and(|pen| pen.near());
-            touch_input.poll(&self.window, turns.input, pen_near);
+            touch_input.poll(&self.window, view(turns.input), pen_near);
+
+            // Read again, since a callback above may have changed it.
+            let picture_rotation = orientation
+                .turns(self.rotation.load(Ordering::Relaxed), false)
+                .picture;
+            let rotation_changed = picture_rotation != applied_rotation;
+            if rotation_changed {
+                applied_rotation = picture_rotation;
+                // The ink area is in the old layout. The app sends a new one below.
+                ink.forget_area();
+                self.window.set_size(window_size(picture_rotation));
+                self.window.request_redraw();
+            }
+
+            // After a turn this also lets the app react to its new size, so that
+            // the first picture is already the right one.
+            slint::platform::update_timers_and_animations();
 
             if let Some((x, y, w, h)) = self.pen.area.take() {
-                let (x, y) = if picture_flipped {
-                    (panel_width as f32 - x - w, panel_height as f32 - y - h)
-                } else {
-                    (x, y)
-                };
                 ink.set_area(Rect {
                     x0: x.max(0.0) as usize,
                     y0: y.max(0.0) as usize,
@@ -403,7 +410,8 @@ impl Platform for KindlePlatform {
             if self.pen.clear.take() {
                 ink.clear();
                 if let Some(area) = ink.area() {
-                    draw_ink(&mut frame_buffer, &ink, &rgb_buffer, area);
+                    let area = view(applied_rotation).rect_to_panel(area);
+                    draw_ink(&mut frame_buffer, &ink, &rgb_buffer, view(applied_rotation), area);
                     frame_buffer.refresh_region(
                         slint::PhysicalPosition::new(area.x0 as i32, area.y0 as i32),
                         slint::PhysicalSize::new(
@@ -413,20 +421,9 @@ impl Platform for KindlePlatform {
                     );
                 }
             }
-            slint::platform::update_timers_and_animations();
-
             let black_and_white = self.black_and_white.load(Ordering::Relaxed);
-
-            // Read again, since a callback above may have changed it.
-            let picture_rotation = orientation
-                .turns(self.rotation.load(Ordering::Relaxed), false)
-                .picture;
-            let rotation_changed = picture_rotation != applied_rotation;
-            if rotation_changed {
-                applied_rotation = picture_rotation;
-                self.window.set_size(window_size(picture_rotation));
-                self.window.request_redraw();
-            }
+            let picture_view = view(applied_rotation);
+            let ink_on_panel = ink.area().map(|area| picture_view.rect_to_panel(area));
             self.window.draw_if_needed(|renderer| {
                 renderer.set_rendering_rotation(match applied_rotation {
                     90 => RenderingRotation::Rotate90,
@@ -449,7 +446,10 @@ impl Platform for KindlePlatform {
                     let start = (y0 + row) * width + x0;
                     let rgb = &rgb_buffer[start..start + w];
                     for (column, (g, p)) in gray.iter_mut().zip(rgb.iter()).enumerate() {
-                        let value = if ink.is_inked(x0 + column, y0 + row) {
+                        let (px, py) = (x0 + column, y0 + row);
+                        let inked = ink_on_panel.is_some_and(|a| a.contains(px as f32, py as f32))
+                            && is_inked(&ink, picture_view, px, py);
+                        let value = if inked {
                             0x00
                         } else {
                             to_gray(p)
@@ -490,13 +490,26 @@ fn to_gray(p: &Rgb8Pixel) -> u8 {
     ((77 * p.r as u32 + 150 * p.g as u32 + 29 * p.b as u32) >> 8) as u8
 }
 
+/// Whether there is ink on this panel pixel.
+fn is_inked(ink: &InkLayer, view: View, x: usize, y: usize) -> bool {
+    let (x, y) = view.to_app(x as f32, y as f32);
+    ink.is_inked(x as usize, y as usize)
+}
+
 /// Copy part of the ink layer to the screen, over what Slint last drew there.
-fn draw_ink(frame_buffer: &mut Framebuffer, ink: &InkLayer, below: &[Rgb8Pixel], rect: Rect) {
+/// `rect` is in panel pixels.
+fn draw_ink(
+    frame_buffer: &mut Framebuffer,
+    ink: &InkLayer,
+    below: &[Rgb8Pixel],
+    view: View,
+    rect: Rect,
+) {
     let width = frame_buffer.width as usize;
     let mut line = vec![0u8; rect.x1 - rect.x0];
     for y in rect.y0..rect.y1 {
         for (x, value) in (rect.x0..rect.x1).zip(line.iter_mut()) {
-            *value = if ink.is_inked(x, y) {
+            *value = if is_inked(ink, view, x, y) {
                 0x00
             } else {
                 to_gray(&below[y * width + x])
@@ -510,21 +523,4 @@ fn duration_to_ms(d: Duration) -> libc::c_int {
     // Round up to at least 1 ms. A timeout of 0 makes poll skip the wait
     // entirely, which would spin the CPU if a tiny timer kept re-firing.
     d.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int
-}
-
-/// Devices with an accelerometer let the framework flip its UI 180° when
-/// held the other way up. Upstream turns the picture to match whatever the
-/// framework thinks is up when the app starts.
-///
-/// The Scribe's launcher pauses the window manager first, so this most likely
-/// gets no answer there and the picture is left as the framework turned it. That
-/// looked right on a Scribe held upside down. Asking before the pause would turn
-/// it a second time, so the launcher's answer is only used for input.
-fn launch_render_offset() -> u32 {
-    let flipped = has_accelerometer()
-        && std::process::Command::new("lipc-get-prop")
-            .args(["com.lab126.winmgr", "accelerometer"])
-            .output()
-            .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"D");
-    if flipped { 180 } else { 0 }
 }

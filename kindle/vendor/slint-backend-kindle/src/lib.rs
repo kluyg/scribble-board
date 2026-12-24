@@ -134,7 +134,7 @@ impl<State> KindleBackend<State> {
     }
 
     /// Where the pen draws, in window pixels. Elsewhere it acts like a finger.
-    /// Only supported without [`set_rotation`](Self::set_rotation).
+    /// Set it again whenever the layout changes, such as after a turn.
     pub fn set_ink_area(&self, x: f32, y: f32, width: f32, height: f32) {
         self.pen.area.set(Some((x, y, width, height)));
         self.window.request_redraw();
