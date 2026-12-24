@@ -7,11 +7,12 @@ Its home screen has a square for each app:
   pen, check it off and delete it. The board stays on the screen while the Kindle
   sleeps.
 - **Clock**: the time and date, kept right on battery.
+- **Settings**: a 24-hour or 12-hour clock, also for the times on notes.
 
 It is written in Rust with [Slint](https://slint.dev).
 
-Made for firmware 5.20.3.0.2, where the notes were tried and work. The home screen
-and the clock haven't been tried on a Scribe yet.
+Made for firmware 5.20.3.0.2, where the notes were tried and work. The home screen,
+the clock and the settings haven't been tried on a Scribe yet.
 
 ## Install
 
@@ -71,8 +72,10 @@ first. While it is open, USB only charges.
 Each start writes a new `extensions/scribble-board/log.txt`, which never contains
 what notes say.
 
+The settings are in `scribble-board/settings.json`.
+
 To remove the app, delete `extensions/scribble-board` and
-`documents/scribble-board.sh`. To remove the notes too, delete `scribble-board`.
+`documents/scribble-board.sh`. To remove the notes and settings too, delete `scribble-board`.
 
 ## Build
 
@@ -97,6 +100,7 @@ cargo test --workspace --lib --tests
   - `src/board.rs`: what the buttons do
   - `src/notes.rs`: the saved notes
   - `src/clock.rs`: the clock, and sleeping between minutes
+  - `src/settings.rs`: the settings
   - `src/power.rs`: sleeping and waking
   - `ui/`: the interface
 - `vendor/slint-backend-kindle/`: the Kindle screen, touch and pen code. See its

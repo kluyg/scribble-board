@@ -4,6 +4,7 @@ pub mod board;
 pub mod clock;
 pub mod notes;
 pub mod power;
+pub mod settings;
 pub mod time;
 
 use slint::ComponentHandle;

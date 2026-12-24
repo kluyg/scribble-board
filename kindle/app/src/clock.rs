@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 
 use crate::board::Panel;
+use crate::settings::Settings;
 use crate::time::Local;
 use crate::{AppWindow, Screen};
 
@@ -59,6 +60,7 @@ pub struct Clock {
     app: Weak<AppWindow>,
     panel: Rc<dyn Panel>,
     machine: Rc<dyn Machine>,
+    settings: Rc<Settings>,
     timer: Timer,
     open: Cell<bool>,
     held: Cell<bool>,
@@ -77,11 +79,17 @@ pub struct Clock {
 }
 
 impl Clock {
-    pub fn new(app: &AppWindow, panel: Rc<dyn Panel>, machine: Rc<dyn Machine>) -> Rc<Self> {
+    pub fn new(
+        app: &AppWindow,
+        panel: Rc<dyn Panel>,
+        machine: Rc<dyn Machine>,
+        settings: Rc<Settings>,
+    ) -> Rc<Self> {
         let clock = Rc::new(Self {
             app: app.as_weak(),
             panel,
             machine,
+            settings,
             timer: Timer::default(),
             open: Cell::new(false),
             held: Cell::new(false),
@@ -259,7 +267,9 @@ impl Clock {
         self.failures.set(0);
         let local = Local::new(now);
         let app = self.app();
-        app.set_clock_time(local.clock().into());
+        let (time, half) = local.clock(self.settings.twelve_hour());
+        app.set_clock_time(time.into());
+        app.set_clock_half(half.into());
         app.set_clock_day(local.day().into());
         // Once an hour, clean up what is left of old digits, and note the battery.
         if local.minute() == 0 || !self.logged.replace(true) {
@@ -267,7 +277,7 @@ impl Clock {
             app.set_battery(battery.map_or(-1, i32::from));
             log::info!(
                 "clock: {}, battery {battery:?}, suspended {} times, failed {} times",
-                local.short(),
+                local.short(false),
                 self.counts.suspended.take(),
                 self.counts.failed.take()
             );

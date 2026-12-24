@@ -7,13 +7,15 @@ use scribble_board::board::Board;
 use scribble_board::clock::{Clock, Machine};
 use scribble_board::notes::Store;
 use scribble_board::power::{self, Listener, PowerEvent};
+use scribble_board::settings::{self, Settings};
 use scribble_board::{AppWindow, Screen, connect_keyboard};
 use slint::{ComponentHandle, Timer, TimerMode};
 use slint_backend_kindle::KindleBackend;
 
 static FONT: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
 
-/// Outside the app's own folder, so that replacing the app keeps the notes.
+/// Outside the app's own folder, so that replacing the app keeps the notes. The
+/// settings go next to it.
 const NOTES: &str = "/mnt/us/scribble-board/notes";
 
 /// Sleep after this long without a touch. The screen stays readable, so it can be
@@ -97,12 +99,15 @@ fn main() -> Result<(), slint::PlatformError> {
         .map_err(|e| slint::PlatformError::Other(format!("{}: {e}", notes.display())))?;
     log::info!("notes: {} read, {} unreadable", store.notes().len(), store.unreadable);
 
+    let settings = Rc::new(Settings::open(&notes.with_file_name("settings.json")));
+
     let backend = Rc::new(slint_backend_kindle::install(FONT)?);
     let app = AppWindow::new()?;
     connect_keyboard(&app);
-    let board = Board::new(&app, backend.clone(), store);
+    let board = Board::new(&app, backend.clone(), store, settings.clone());
+    settings::connect(&app, backend.clone(), settings.clone());
     let scribe = Scribe { backend: backend.clone(), light: Cell::new(None) };
-    let clock = Clock::new(&app, backend.clone(), Rc::new(scribe));
+    let clock = Clock::new(&app, backend.clone(), Rc::new(scribe), settings);
     show_battery(&app);
 
     backend.on_resume({
@@ -144,7 +149,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let limit = match app.get_screen() {
                 Screen::Typing | Screen::Drawing => IDLE_IN_NOTE,
-                Screen::Home | Screen::Board | Screen::Clock => IDLE,
+                Screen::Home | Screen::Board | Screen::Clock | Screen::Settings => IDLE,
             };
             if backend.idle_time() < limit {
                 power::stay_awake();

@@ -9,6 +9,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use common::{FakeMachine, FakePanel, TestPlatform};
 use scribble_board::clock::Clock;
+use scribble_board::settings::Settings;
+use scribble_board::testing::TempDir;
 use scribble_board::{AppWindow, Screen};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{duration_until_next_timer_update, update_timers_and_animations};
@@ -105,7 +107,9 @@ fn keeps_time() {
     let panel = Rc::new(FakePanel::new());
     let start = UNIX_EPOCH + Duration::from_millis(1_798_105_283_700);
     let machine = Rc::new(FakeMachine::new(awake, start));
-    let clock = Clock::new(&app, panel.clone(), machine.clone());
+    let dir = TempDir::new();
+    let settings = Rc::new(Settings::open(&dir.0.join("settings.json")));
+    let clock = Clock::new(&app, panel.clone(), machine.clone(), settings);
     let kindle = Kindle {
         app,
         clock,
