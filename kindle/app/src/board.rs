@@ -1,0 +1,432 @@
+//! What the buttons do: moves notes between the files, the board and the pen.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, SystemTime};
+
+use slint::{ComponentHandle, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, Timer, VecModel, Weak};
+use slint_backend_kindle::{Drawing, KindleBackend, PenTool};
+
+use crate::notes::{Content, DRAWING_SIDE, Note, Store};
+use crate::{AppWindow, Card, Confirm, Screen, Tool};
+
+/// Both layouts show this many notes: 2 x 3 in portrait, 3 x 2 in landscape.
+pub const NOTES_PER_PAGE: usize = 6;
+
+/// The parts of the Kindle that the board needs. Tests use a stand-in.
+pub trait Panel {
+    fn load(&self, drawing: Drawing);
+    fn drawing(&self) -> Drawing;
+    fn place(&self, corner: Option<(f32, f32)>);
+    fn set_tool(&self, tool: PenTool);
+    fn undo(&self);
+    fn clear(&self);
+    /// Redraw everything without leaving ghosts of earlier pictures.
+    fn refresh(&self);
+    fn set_asleep(&self, asleep: bool);
+}
+
+impl Panel for KindleBackend {
+    fn load(&self, drawing: Drawing) {
+        self.load_drawing(drawing);
+    }
+    fn drawing(&self) -> Drawing {
+        KindleBackend::drawing(self)
+    }
+    fn place(&self, corner: Option<(f32, f32)>) {
+        self.place_drawing(corner);
+    }
+    fn set_tool(&self, tool: PenTool) {
+        self.set_pen_tool(tool);
+    }
+    fn undo(&self) {
+        self.undo_ink();
+    }
+    fn clear(&self) {
+        self.clear_ink();
+    }
+    fn refresh(&self) {
+        self.refresh_screen();
+    }
+    fn set_asleep(&self, asleep: bool) {
+        KindleBackend::set_asleep(self, asleep);
+    }
+}
+
+/// The note being edited. A new one has no id until it is saved.
+struct Open {
+    id: Option<String>,
+    before: Before,
+}
+
+enum Before {
+    Typed(String),
+    Drawn(Drawing),
+}
+
+struct Thumbnail {
+    side: u32,
+    done: bool,
+    image: Image,
+}
+
+pub struct Board {
+    app: Weak<AppWindow>,
+    panel: Rc<dyn Panel>,
+    store: RefCell<Store>,
+    open: RefCell<Option<Open>>,
+    page: Cell<usize>,
+    thumbnails: RefCell<HashMap<String, Thumbnail>>,
+    fell_asleep: Cell<Option<SystemTime>>,
+    second_refresh: Timer,
+}
+
+impl Board {
+    pub fn new(app: &AppWindow, panel: Rc<dyn Panel>, store: Store) -> Rc<Self> {
+        if store.unreadable > 0 {
+            app.set_problem(
+                format!("{} saved note(s) couldn't be read", store.unreadable).into(),
+            );
+        }
+        let board = Rc::new(Self {
+            app: app.as_weak(),
+            panel,
+            store: RefCell::new(store),
+            open: RefCell::new(None),
+            page: Cell::new(0),
+            thumbnails: RefCell::default(),
+            fell_asleep: Cell::new(None),
+            second_refresh: Timer::default(),
+        });
+        board.connect(app);
+        board.show_cards();
+        board
+    }
+
+    fn connect(self: &Rc<Self>, app: &AppWindow) {
+        macro_rules! on {
+            ($connect:ident, |$board:ident $(, $arg:ident)*| $body:expr) => {
+                app.$connect({
+                    let $board = Rc::downgrade(self);
+                    move |$($arg),*| {
+                        if let Some($board) = $board.upgrade() {
+                            $body;
+                        }
+                    }
+                })
+            };
+        }
+        on!(on_new_typed, |board| board.edit(None, Before::Typed(String::new())));
+        on!(on_new_drawn, |board| board.edit(None, Before::Drawn(Drawing::new(DRAWING_SIDE))));
+        on!(on_open, |board, id| board.open(&id));
+        on!(on_toggle_done, |board, id| board.toggle_done(&id));
+        on!(on_turn_page, |board, by| board.turn_page(by));
+        on!(on_finish, |board| board.finish());
+        on!(on_delete_note, |board| board.delete());
+        on!(on_choose_tool, |board, tool| board.panel.set_tool(match tool {
+            Tool::Pen => PenTool::Pen,
+            Tool::Marker => PenTool::Marker,
+            Tool::Eraser => PenTool::Eraser,
+        }));
+        on!(on_undo, |board| board.panel.undo());
+        on!(on_clear, |board| board.panel.clear());
+        on!(on_layout_changed, |board| board.layout_changed());
+        on!(on_power_changed, |board, asleep| if asleep {
+            board.sleep()
+        } else {
+            board.wake()
+        });
+    }
+
+    fn app(&self) -> AppWindow {
+        self.app.upgrade().expect("the window outlives the event loop")
+    }
+
+    fn problem(&self, what: &str, error: &std::io::Error) {
+        log::error!("{what}: {error}");
+        self.app().set_problem(format!("{what}: {error}").into());
+    }
+
+    fn open(&self, id: &str) {
+        let content = self.store.borrow().get(id).map(|note| note.content.clone());
+        let before = match content {
+            None => return,
+            Some(Content::Typed { text }) => Before::Typed(text),
+            Some(Content::Drawn) => {
+                let drawing = self.store.borrow().drawing(id);
+                match drawing {
+                    Ok(drawing) => Before::Drawn(drawing),
+                    Err(error) => return self.problem("Couldn't open this drawing", &error),
+                }
+            }
+        };
+        self.edit(Some(id.to_owned()), before);
+    }
+
+    fn edit(&self, id: Option<String>, before: Before) {
+        let app = self.app();
+        app.set_problem("".into());
+        match &before {
+            Before::Typed(text) => {
+                app.set_draft(text.into());
+                app.set_screen(Screen::Typing);
+            }
+            Before::Drawn(drawing) => {
+                app.set_tool(Tool::Pen);
+                self.panel.set_tool(PenTool::Pen);
+                self.panel.load(drawing.clone());
+                app.set_screen(Screen::Drawing);
+            }
+        }
+        *self.open.borrow_mut() = Some(Open { id, before });
+        self.place_drawing();
+        self.panel.refresh();
+    }
+
+    /// Save the open note. An empty one is removed instead. Without an open note
+    /// there is nothing to do, which also counts as success.
+    fn save(&self) -> std::io::Result<()> {
+        let mut open = self.open.borrow_mut();
+        let Some(Open { id, before }) = open.as_mut() else {
+            return Ok(());
+        };
+        let mut store = self.store.borrow_mut();
+        let saved = match before {
+            Before::Typed(before) => {
+                let text = self.app().get_draft();
+                match id.as_deref() {
+                    None if text.trim().is_empty() => Ok(()),
+                    None => store.add_typed(&text).map(|_| self.page.set(0)),
+                    Some(id) if text.trim().is_empty() => store.delete(id),
+                    Some(_) if text == before.as_str() => Ok(()),
+                    Some(id) => store.set_text(id, &text),
+                }
+            }
+            Before::Drawn(before) => {
+                let drawing = self.panel.drawing();
+                match id.as_deref() {
+                    None if drawing.is_blank() => Ok(()),
+                    None => store.add_drawn(&drawing).map(|_| self.page.set(0)),
+                    Some(id) if drawing.is_blank() => store.delete(id),
+                    Some(_) if drawing == *before => Ok(()),
+                    Some(id) => {
+                        self.thumbnails.borrow_mut().remove(id);
+                        store.set_drawing(id, &drawing)
+                    }
+                }
+            }
+        };
+        saved?;
+        *open = None;
+        Ok(())
+    }
+
+    /// Save and go back to the board. If saving fails the note stays open, so that
+    /// nothing is lost.
+    fn finish(&self) {
+        match self.save() {
+            Ok(()) => {
+                self.app().set_problem("".into());
+                self.show_board();
+            }
+            Err(error) => self.problem("Couldn't save this note", &error),
+        }
+    }
+
+    fn delete(&self) {
+        let id = self.open.borrow().as_ref().and_then(|open| open.id.clone());
+        if let Some(id) = id {
+            let deleted = self.store.borrow_mut().delete(&id);
+            if let Err(error) = deleted {
+                return self.problem("Couldn't delete this note", &error);
+            }
+            self.thumbnails.borrow_mut().remove(&id);
+        }
+        *self.open.borrow_mut() = None;
+        self.show_board();
+    }
+
+    fn toggle_done(&self, id: &str) {
+        let Some(done) = self.store.borrow().get(id).map(|note| note.done) else {
+            return;
+        };
+        let result = self.store.borrow_mut().set_done(id, !done);
+        match result {
+            Ok(()) => self.show_cards(),
+            Err(error) => self.problem("Couldn't save this", &error),
+        }
+    }
+
+    fn turn_page(&self, by: i32) {
+        self.page.set(self.page.get().saturating_add_signed(by as isize));
+        self.show_cards();
+        self.panel.refresh();
+    }
+
+    fn show_board(&self) {
+        self.panel.place(None);
+        self.app().set_screen(Screen::Board);
+        self.show_cards();
+        self.panel.refresh();
+    }
+
+    /// Fill the board from the saved notes.
+    fn show_cards(&self) {
+        let app = self.app();
+        let store = self.store.borrow();
+        let notes = store.notes();
+        let pages = notes.len().div_ceil(NOTES_PER_PAGE).max(1);
+        self.page.set(self.page.get().min(pages - 1));
+        let cards: Vec<Card> = notes
+            .iter()
+            .skip(self.page.get() * NOTES_PER_PAGE)
+            .take(NOTES_PER_PAGE)
+            .map(|note| self.card(&store, note))
+            .collect();
+        app.set_cards(ModelRc::new(VecModel::from(cards)));
+        app.set_page(self.page.get() as i32);
+        app.set_pages(pages as i32);
+    }
+
+    fn card(&self, store: &Store, note: &Note) -> Card {
+        let mut card = Card {
+            id: note.id.as_str().into(),
+            done: note.done,
+            date: date(note.created).into(),
+            ..Default::default()
+        };
+        match &note.content {
+            Content::Typed { text } => card.text = text.trim().into(),
+            Content::Drawn => match self.thumbnail(store, note) {
+                Ok(image) => {
+                    card.drawn = true;
+                    card.picture = image;
+                }
+                Err(error) => {
+                    log::error!("can't read drawing {}: {error}", note.id);
+                    card.text = "This drawing can't be read".into();
+                }
+            },
+        }
+        card
+    }
+
+    fn thumbnail(&self, store: &Store, note: &Note) -> std::io::Result<Image> {
+        let side = self.app().get_picture_side().max(1.0) as u32;
+        let mut thumbnails = self.thumbnails.borrow_mut();
+        if let Some(known) = thumbnails.get(&note.id)
+            && (known.side, known.done) == (side, note.done)
+        {
+            return Ok(known.image.clone());
+        }
+        let image = shrink(&store.drawing(&note.id)?, side, note.done);
+        let thumbnail = Thumbnail { side, done: note.done, image: image.clone() };
+        thumbnails.insert(note.id.clone(), thumbnail);
+        Ok(image)
+    }
+
+    fn layout_changed(&self) {
+        self.place_drawing();
+        if self.app().get_screen() == Screen::Board {
+            self.show_cards();
+        }
+    }
+
+    fn place_drawing(&self) {
+        let app = self.app();
+        // Ink goes on top of everything, so it has to make way for a question.
+        let shown = app.get_screen() == Screen::Drawing && app.get_confirm() == Confirm::Nothing;
+        self.panel
+            .place(shown.then(|| (app.get_canvas_x(), app.get_canvas_y())));
+    }
+
+    /// Leave the board on the screen for as long as the Kindle sleeps.
+    pub fn sleep(self: &Rc<Self>) {
+        let app = self.app();
+        if app.get_asleep() {
+            return;
+        }
+        app.set_confirm(Confirm::Nothing);
+        self.page.set(0);
+        self.finish();
+        app.set_asleep(true);
+        self.fell_asleep.set(Some(SystemTime::now()));
+        self.panel.set_asleep(true);
+        self.panel.refresh();
+        // Once more, in case the Kindle drew something of its own meanwhile. It
+        // stays up for about a minute before it suspends.
+        self.refresh_again(Duration::from_secs(3));
+    }
+
+    pub fn wake(self: &Rc<Self>) {
+        let app = self.app();
+        if !app.get_asleep() {
+            return;
+        }
+        app.set_asleep(false);
+        self.panel.set_asleep(false);
+        self.panel.refresh();
+        let slept = self.fell_asleep.take().and_then(|start| start.elapsed().ok());
+        log::info!("slept for {slept:?}");
+        // After an hour the Kindle hibernates, and shows a banner as it wakes.
+        if slept.is_none_or(|slept| slept > Duration::from_secs(3600)) {
+            self.refresh_again(Duration::from_secs(2));
+        } else {
+            self.second_refresh.stop();
+        }
+    }
+
+    fn refresh_again(self: &Rc<Self>, after: Duration) {
+        let board = Rc::downgrade(self);
+        self.second_refresh.start(slint::TimerMode::SingleShot, after, move || {
+            if let Some(board) = board.upgrade() {
+                board.panel.refresh();
+            }
+        });
+    }
+}
+
+/// A smaller copy in shades of gray, so that thin lines stay visible.
+fn shrink(drawing: &Drawing, side: u32, faded: bool) -> Image {
+    let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(side, side);
+    let from = drawing.side();
+    let to = side as usize;
+    let edge = |n: usize| n * from / to;
+    for (index, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
+        let (column, row) = (index % to, index / to);
+        let (x0, y0) = (edge(column), edge(row));
+        let (x1, y1) = (edge(column + 1).max(x0 + 1), edge(row + 1).max(y0 + 1));
+        let mut inked = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                inked += drawing.is_inked(x, y) as usize;
+            }
+        }
+        // Lines come out thinner than a pixel, so count them for more.
+        let darkness = (inked * 255 * 2 / ((x1 - x0) * (y1 - y0))).min(255);
+        let darkness = if faded { darkness * 2 / 5 } else { darkness };
+        let gray = 255 - darkness as u8;
+        *pixel = Rgb8Pixel { r: gray, g: gray, b: gray };
+    }
+    Image::from_rgb8(buffer)
+}
+
+/// Like "24 Dec, 18:05", in the Kindle's time zone. The board can stay up for days
+/// without a change, so nothing like "today" that goes stale.
+fn date(milliseconds: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let seconds = (milliseconds / 1000) as _;
+    // SAFETY: `tm` is plain data, and both pointers are valid for the call.
+    let time = unsafe {
+        let mut time: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&seconds, &mut time).is_null() {
+            return String::new();
+        }
+        time
+    };
+    let month = MONTHS[time.tm_mon.clamp(0, 11) as usize];
+    format!("{} {month}, {}:{:02}", time.tm_mday, time.tm_hour, time.tm_min)
+}

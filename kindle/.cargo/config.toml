@@ -1,0 +1,4 @@
+# Rust ships everything needed to link for the Kindle; no extra compiler.
+[target.armv7-unknown-linux-musleabihf]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes", "-C", "target-feature=+crt-static"]

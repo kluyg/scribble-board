@@ -1,0 +1,97 @@
+component KeyCap inherits Rectangle {
+    in property <string> label;
+    in property <length> unit;
+    in property <bool> active;
+    callback tapped();
+
+    // Share each row by stretch alone, not by how wide the label is.
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-width: 2px;
+    border-color: black;
+    border-radius: 6 * root.unit;
+    background: touch.pressed || root.active ? black : white;
+
+    Text {
+        text: root.label;
+        font-size: 22 * root.unit;
+        color: touch.pressed || root.active ? white : black;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { clicked => { root.tapped(); } }
+}
+
+export component Keyboard inherits Rectangle {
+    in property <length> unit;
+    // The text to type; special keys send Slint's key codes.
+    callback key(string);
+
+    in-out property <bool> shift;
+    property <bool> symbols;
+    property <[[string]]> letters: [
+        ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+        ["a", "s", "d", "f", "g", "h", "j", "k", "l", "'"],
+        ["z", "x", "c", "v", "b", "n", "m", ",", ".", "?"],
+    ];
+    property <[[string]]> capitals: [
+        ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
+        ["A", "S", "D", "F", "G", "H", "J", "K", "L", "\""],
+        ["Z", "X", "C", "V", "B", "N", "M", ";", ":", "!"],
+    ];
+    property <[[string]]> numbers: [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""],
+        ["#", "%", "*", "+", "=", "_", "'", ",", ".", "?"],
+    ];
+
+    VerticalLayout {
+        spacing: 6 * root.unit;
+        for row in root.symbols ? root.numbers : root.shift ? root.capitals : root.letters: HorizontalLayout {
+            spacing: 6 * root.unit;
+            for character in row: KeyCap {
+                unit: root.unit;
+                label: character;
+                tapped => {
+                    root.key(character);
+                    root.shift = false;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6 * root.unit;
+            KeyCap {
+                unit: root.unit;
+                horizontal-stretch: 3;
+                label: "Shift";
+                active: root.shift;
+                tapped => { root.shift = !root.shift; root.symbols = false; }
+            }
+            KeyCap {
+                unit: root.unit;
+                horizontal-stretch: 3;
+                label: root.symbols ? "abc" : "123";
+                tapped => { root.symbols = !root.symbols; }
+            }
+            KeyCap {
+                unit: root.unit;
+                horizontal-stretch: 9;
+                label: "Space";
+                tapped => { root.key(" "); }
+            }
+            KeyCap {
+                unit: root.unit;
+                horizontal-stretch: 3;
+                label: "Delete";
+                tapped => { root.key(Key.Backspace); }
+            }
+            KeyCap {
+                unit: root.unit;
+                horizontal-stretch: 3;
+                label: "Enter";
+                tapped => { root.key(Key.Return); }
+            }
+        }
+    }
+}

@@ -1,0 +1,468 @@
+import { Keyboard } from "keyboard.slint";
+import { PushButton, CheckBox } from "widgets.slint";
+
+export enum Screen { board, typing, drawing }
+export enum Tool { pen, marker, eraser }
+export enum Confirm { nothing, delete-note, quit }
+
+export struct Card {
+    id: string,
+    drawn: bool,
+    text: string,
+    picture: image,
+    done: bool,
+    date: string,
+}
+
+component NoteCard inherits Rectangle {
+    in property <Card> card;
+    in property <length> unit;
+    in property <length> strip;
+    in property <length> picture-side;
+    callback open();
+    callback toggle-done();
+
+    border-width: 2px;
+    border-color: black;
+    border-radius: 10 * root.unit;
+    background: white;
+    clip: true;
+
+    if root.card.drawn: Image {
+        x: (parent.width - self.width) / 2;
+        y: 4 * root.unit;
+        width: root.picture-side;
+        height: root.picture-side;
+        source: root.card.picture;
+    }
+    if !root.card.drawn: Text {
+        x: 16 * root.unit;
+        y: 14 * root.unit;
+        width: parent.width - 32 * root.unit;
+        height: parent.height - root.strip - 18 * root.unit;
+        text: root.card.text;
+        // A few words can be read from across the kitchen.
+        font-size: (root.card.text.character-count <= 40 ? 40 : root.card.text.character-count <= 120 ? 30 : 23) * root.unit;
+        color: root.card.done ? #888888 : black;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    TouchArea {
+        height: parent.height - root.strip;
+        y: 0px;
+        clicked => { root.open(); }
+    }
+
+    Rectangle {
+        y: parent.height - root.strip;
+        height: root.strip;
+        CheckBox {
+            unit: root.unit;
+            x: 12 * root.unit;
+            width: 32 * root.unit;
+            height: 32 * root.unit;
+            checked: root.card.done;
+        }
+        Text {
+            x: 54 * root.unit;
+            height: 100%;
+            text: "Done";
+            font-size: 20 * root.unit;
+            color: black;
+            vertical-alignment: center;
+        }
+        Text {
+            x: parent.width - self.width - 14 * root.unit;
+            height: 100%;
+            text: root.card.date;
+            font-size: 17 * root.unit;
+            color: #444444;
+            vertical-alignment: center;
+        }
+        // Wider than the box, for small fingers.
+        TouchArea {
+            x: 0px;
+            width: parent.width / 2;
+            clicked => { root.toggle-done(); }
+        }
+    }
+}
+
+component TypingScreen inherits Rectangle {
+    in property <length> unit;
+    in property <length> margin;
+    in property <bool> wide;
+    in-out property <string> draft;
+    callback key(string);
+    callback finish();
+    callback delete();
+
+    PushButton {
+        unit: root.unit;
+        x: root.margin;
+        y: root.margin;
+        width: 180 * root.unit;
+        height: 64 * root.unit;
+        label: "Delete note";
+        tapped => { root.delete(); }
+    }
+    PushButton {
+        unit: root.unit;
+        x: root.width - root.margin - self.width;
+        y: root.margin;
+        width: 220 * root.unit;
+        height: 64 * root.unit;
+        font-size: 28 * root.unit;
+        active: true;
+        label: "Done";
+        tapped => { root.finish(); }
+    }
+    paper := Rectangle {
+        x: root.margin;
+        y: root.margin + 78 * root.unit;
+        width: root.width - 2 * root.margin;
+        height: keyboard.y - self.y - 14 * root.unit;
+        border-width: 2px;
+        border-color: black;
+        border-radius: 10 * root.unit;
+        clip: true;
+        property <length> pad: 16 * root.unit;
+        property <length> line: 44 * root.unit;
+        // Keep the line being typed in view when the note is longer than the paper.
+        property <length> scroll: max(0px, input.cursor-y + paper.line - (paper.height - 2 * paper.pad));
+        Rectangle {
+            x: paper.pad;
+            y: paper.pad;
+            width: parent.width - 2 * paper.pad;
+            height: parent.height - 2 * paper.pad;
+            clip: true;
+            input := TextInput {
+                property <length> cursor-y;
+                x: 0px;
+                y: -paper.scroll;
+                width: parent.width;
+                height: max(parent.height + paper.scroll, self.preferred-height);
+                text <=> root.draft;
+                single-line: false;
+                wrap: word-wrap;
+                font-size: 34 * root.unit;
+                color: black;
+                text-cursor-width: 2 * root.unit;
+                cursor-position-changed(position) => { self.cursor-y = position.y; }
+                init => {
+                    self.focus();
+                    self.set-selection-offsets(1000000, 1000000);
+                }
+            }
+        }
+    }
+    keyboard := Keyboard {
+        unit: root.unit;
+        x: root.margin;
+        y: root.height - root.margin - self.height;
+        width: root.width - 2 * root.margin;
+        height: (root.wide ? 290 : 330) * root.unit;
+        key(text) => { root.key(text); }
+        init => { self.shift = root.draft == ""; }
+    }
+}
+
+export component AppWindow inherits Window {
+    // The backend works in panel pixels, so sizes are multiples of this unit.
+    // At 2px the layout fits the Scribe's 1860 x 2480 screen.
+    in property <length> unit: 2px;
+
+    in property <Screen> screen: Screen.board;
+    in property <[Card]> cards;
+    in property <int> page;
+    in property <int> pages: 1;
+    // While asleep nothing reacts to touch, so there are no buttons.
+    in property <bool> asleep;
+    // In percent, or negative if unknown.
+    in property <int> battery: -1;
+    in-out property <string> problem;
+    in-out property <string> draft;
+    in-out property <Tool> tool;
+    in-out property <Confirm> confirm: Confirm.nothing;
+
+    // The app places the pen's drawing here. It is a square of 880 units, which
+    // fits both ways up.
+    out property <length> canvas-x: root.wide ? root.width - root.canvas-margin - root.canvas-side : root.canvas-margin;
+    out property <length> canvas-y: root.wide ? root.canvas-margin : root.height - root.canvas-margin - root.canvas-side;
+    property <length> canvas-margin: (min(root.width, root.height) - root.canvas-side) / 2;
+    property <length> canvas-side: 880 * root.unit;
+    // Width and height of the small copies on the board.
+    out property <length> picture-side: min(root.card-width - 8 * root.unit, root.card-height - root.strip - 6 * root.unit);
+
+    callback new-typed();
+    callback new-drawn();
+    callback open(string);
+    callback toggle-done(string);
+    callback turn-page(int);
+    callback finish();
+    callback delete-note();
+    callback choose-tool(Tool);
+    callback undo();
+    callback clear();
+    callback key(string);
+    callback layout-changed();
+    callback power-changed(/* asleep */ bool);
+    callback quit();
+
+    title: "Scribble Board";
+    background: white;
+    default-font-size: 20 * root.unit;
+
+    property <bool> wide: root.width > root.height;
+    property <length> margin: 24 * root.unit;
+    property <length> gap: 12 * root.unit;
+    property <length> strip: 50 * root.unit;
+    property <length> header: 72 * root.unit;
+    property <length> footer: 52 * root.unit;
+    property <int> columns: root.wide ? 3 : 2;
+    property <int> rows: root.wide ? 2 : 3;
+    property <length> card-width: (root.width - 2 * root.margin - (root.columns - 1) * root.gap) / root.columns;
+    property <length> card-height: (root.height - 2 * root.margin - root.header - root.footer - (root.rows + 1) * root.gap) / root.rows;
+
+    changed canvas-x => { root.layout-changed(); }
+    changed canvas-y => { root.layout-changed(); }
+    changed picture-side => { root.layout-changed(); }
+    changed confirm => { root.layout-changed(); }
+
+    if root.screen == Screen.board: Rectangle {
+        Text {
+            x: root.margin;
+            y: root.margin;
+            height: root.header;
+            text: "Our notes";
+            font-size: 42 * root.unit;
+            color: black;
+            vertical-alignment: center;
+        }
+        if root.asleep: Text {
+            x: root.width - root.margin - self.width;
+            y: root.margin;
+            height: root.header;
+            text: "Press the power button to leave a note";
+            font-size: 22 * root.unit;
+            color: #444444;
+            vertical-alignment: center;
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.width - root.margin - 2 * self.width - root.gap;
+            y: root.margin;
+            width: 200 * root.unit;
+            height: root.header;
+            font-size: 30 * root.unit;
+            label: "Draw";
+            tapped => { root.new-drawn(); }
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.width - root.margin - self.width;
+            y: root.margin;
+            width: 200 * root.unit;
+            height: root.header;
+            font-size: 30 * root.unit;
+            label: "Type";
+            tapped => { root.new-typed(); }
+        }
+
+        for card[index] in root.cards: NoteCard {
+            unit: root.unit;
+            strip: root.strip;
+            picture-side: root.picture-side;
+            card: card;
+            x: root.margin + mod(index, root.columns) * (root.card-width + root.gap);
+            y: root.margin + root.header + root.gap + floor(index / root.columns) * (root.card-height + root.gap);
+            width: root.card-width;
+            height: root.card-height;
+            open => { root.open(card.id); }
+            toggle-done => { root.toggle-done(card.id); }
+        }
+        if root.cards.length == 0: Text {
+            width: 100%;
+            height: 100%;
+            text: root.asleep ? "No notes yet" : "No notes yet.\nTap Draw or Type to leave the first one.";
+            font-size: 30 * root.unit;
+            color: #444444;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            x: root.margin;
+            y: root.height - root.margin - root.footer;
+            width: root.width - 2 * root.margin;
+            height: root.footer;
+            Text {
+                x: 0px;
+                width: root.problem != "" ? parent.width - 130 * root.unit : parent.width / 3;
+                height: 100%;
+                text: root.problem != "" ? root.problem
+                    : root.battery < 0 ? ""
+                    : root.battery <= 20 ? "Battery low: \{root.battery}%"
+                    // This would go stale on a sleeping board.
+                    : root.asleep ? "" : "Battery \{root.battery}%";
+                font-size: 20 * root.unit;
+                color: black;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.pages > 1 && root.problem == "": Text {
+                width: 200 * root.unit;
+                height: 100%;
+                text: "Page \{root.page + 1} of \{root.pages}";
+                font-size: 20 * root.unit;
+                color: black;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.pages > 1 && !root.asleep && root.problem == "" && root.page > 0: PushButton {
+                unit: root.unit;
+                x: parent.width / 2 - 70 * root.unit - self.width;
+                width: 110 * root.unit;
+                label: "Newer";
+                tapped => { root.turn-page(-1); }
+            }
+            if root.pages > 1 && !root.asleep && root.problem == "" && root.page + 1 < root.pages: PushButton {
+                unit: root.unit;
+                x: parent.width / 2 + 70 * root.unit;
+                width: 110 * root.unit;
+                label: "More";
+                tapped => { root.turn-page(1); }
+            }
+            if !root.asleep: PushButton {
+                unit: root.unit;
+                x: parent.width - self.width;
+                width: 110 * root.unit;
+                label: "Close";
+                tapped => { root.confirm = Confirm.quit; }
+            }
+        }
+    }
+
+    if root.screen == Screen.typing: TypingScreen {
+        unit: root.unit;
+        margin: root.margin;
+        wide: root.wide;
+        draft <=> root.draft;
+        key(text) => { root.key(text); }
+        finish => { root.finish(); }
+        delete => { root.confirm = Confirm.delete-note; }
+    }
+
+    if root.screen == Screen.drawing: Rectangle {
+        // The panel next to the canvas: a column in landscape, two rows in portrait.
+        property <length> panel-width: (root.wide ? root.canvas-x : root.width) - 2 * root.margin;
+        property <length> panel-height: (root.wide ? root.height : root.canvas-y) - 2 * root.margin;
+        property <int> panel-columns: root.wide ? 1 : 4;
+        property <int> panel-rows: root.wide ? 8 : 2;
+        property <length> button-width: (self.panel-width - (self.panel-columns - 1) * root.gap) / self.panel-columns;
+        property <length> button-height: (self.panel-height - (self.panel-rows - 1) * root.gap) / self.panel-rows;
+
+        for label[index] in ["Pen", "Marker", "Eraser", "Undo", "Clear", "Delete note", "", "Done"]: PushButton {
+            visible: label != "";
+            unit: root.unit;
+            x: root.margin + mod(index, parent.panel-columns) * (parent.button-width + root.gap);
+            y: root.margin + floor(index / parent.panel-columns) * (parent.button-height + root.gap);
+            width: parent.button-width;
+            height: parent.button-height;
+            font-size: 28 * root.unit;
+            label: label;
+            active: index == 0 ? root.tool == Tool.pen : index == 1 ? root.tool == Tool.marker : index == 2 ? root.tool == Tool.eraser : index == 7;
+            tapped => {
+                if (index == 0) { root.tool = Tool.pen; root.choose-tool(root.tool); }
+                if (index == 1) { root.tool = Tool.marker; root.choose-tool(root.tool); }
+                if (index == 2) { root.tool = Tool.eraser; root.choose-tool(root.tool); }
+                if (index == 3) { root.undo(); }
+                if (index == 4) { root.clear(); }
+                if (index == 5) { root.confirm = Confirm.delete-note; }
+                if (index == 7) { root.finish(); }
+            }
+        }
+        // Around the canvas, so that no ink covers it.
+        Rectangle {
+            x: root.canvas-x - 4px;
+            y: root.canvas-y - 4px;
+            width: root.canvas-side + 8px;
+            height: root.canvas-side + 8px;
+            border-width: 2px;
+            border-color: black;
+        }
+    }
+
+    // On the board the footer shows problems.
+    if root.problem != "" && root.screen != Screen.board: Rectangle {
+        x: root.margin;
+        y: root.margin;
+        width: root.width - 2 * root.margin;
+        height: 64 * root.unit;
+        background: black;
+        Text {
+            x: 16 * root.unit;
+            width: parent.width - 32 * root.unit;
+            height: 100%;
+            text: root.problem;
+            font-size: 22 * root.unit;
+            color: white;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea { clicked => { root.problem = ""; } }
+    }
+
+    if root.confirm != Confirm.nothing: Rectangle {
+        background: white;
+        // Keep taps from reaching the screen below.
+        TouchArea { }
+        Text {
+            x: root.margin;
+            y: parent.height / 2 - 170 * root.unit;
+            width: parent.width - 2 * root.margin;
+            text: root.confirm == Confirm.quit ? "Close the board?" : "Delete this note?";
+            font-size: 42 * root.unit;
+            color: black;
+            horizontal-alignment: center;
+        }
+        Text {
+            x: root.margin;
+            y: parent.height / 2 - 100 * root.unit;
+            width: parent.width - 2 * root.margin;
+            text: root.confirm == Confirm.quit ? "Your notes are saved. To open it again, start it from KOReader." : "This can't be undone.";
+            font-size: 24 * root.unit;
+            color: black;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        PushButton {
+            unit: root.unit;
+            x: parent.width / 2 - self.width - root.gap;
+            y: parent.height / 2;
+            width: 260 * root.unit;
+            height: 90 * root.unit;
+            font-size: 28 * root.unit;
+            label: root.confirm == Confirm.quit ? "Close" : "Delete";
+            tapped => {
+                if (root.confirm == Confirm.quit) {
+                    root.quit();
+                } else {
+                    root.confirm = Confirm.nothing;
+                    root.delete-note();
+                }
+            }
+        }
+        PushButton {
+            unit: root.unit;
+            x: parent.width / 2 + root.gap;
+            y: parent.height / 2;
+            width: 260 * root.unit;
+            height: 90 * root.unit;
+            font-size: 28 * root.unit;
+            active: true;
+            label: root.confirm == Confirm.quit ? "Stay" : "Keep it";
+            tapped => { root.confirm = Confirm.nothing; }
+        }
+    }
+}
