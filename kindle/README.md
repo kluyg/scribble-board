@@ -11,21 +11,30 @@ Its home screen has a square for each app:
 - **Clock**: the time and date, kept right on battery.
 - **Settings**: a 24-hour or 12-hour clock, also for the times on notes.
 
+![Notes in portrait, with a drawn heart as the big note and four small notes below it, and in landscape, with a typed list on the left and six small notes on the right](docs/notes.png)
+
+![The home screen, the settings and the clock](docs/home-settings-clock.png)
+
+Everything turns with the Scribe, in portrait and landscape, either way up.
+
 It is written in Rust with [Slint](https://slint.dev).
 
-Made for firmware 5.20.3.0.2, where it was tried and works, except for the layout
-with one big note. That hasn't been tried on a Scribe yet.
+Made for firmware 5.20.3.0.2, where it was tried on a Scribe and works.
 
 ## Install
 
-You need a jailbroken Scribe with KOReader.
+You need a jailbroken Scribe with KOReader, and `scribble-board.zip`. There is no
+download yet, so [build it](#build) first.
 
-1. Connect the Scribe by USB.
+1. Close the app if it is open, then connect the Scribe by USB.
 2. Unzip `scribble-board.zip`. Put its `extensions/scribble-board` folder in the
    Kindle's `extensions` folder, and `documents/scribble-board.sh` in its
    `documents` folder. Don't drag the outer folders across: on a Mac, choosing
    "Replace" would delete what is in them.
 3. Eject the Kindle and unplug it.
+
+To update, replace the `extensions/scribble-board` folder with the new one. Notes and
+settings stay.
 
 If the Kindle has a passcode, turn it off. It can keep apps from noticing that the
 Kindle woke up.
@@ -65,6 +74,11 @@ suspending worked.
 The clock shows the Kindle's own time, so set the time and the time zone there.
 
 ## Notes
+
+**Draw** and **Type** start a new note, which becomes the big one once it is saved.
+A drawing has a pen, a marker, an eraser and undo. **Done** saves the note, and a note
+left empty is removed. Notes that are checked off go last. If there are more small
+notes than fit, **More** shows the next ones.
 
 Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
 so replacing the app keeps them. Each is a `.json` file, and a drawing also has a
@@ -108,6 +122,7 @@ cargo test --workspace --lib --tests
   - `ui/`: the interface
 - `vendor/slint-backend-kindle/`: the Kindle screen, touch and pen code. See its
   [list of changes](vendor/slint-backend-kindle/CHANGES.md).
+- `docs/`: the pictures above
 - `package/`: the launcher files copied to the Kindle
 
 ## Licenses
