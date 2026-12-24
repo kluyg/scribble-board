@@ -18,6 +18,7 @@ static FONT: &[u8] = include_bytes!("../fonts/LiberationSans-Regular.ttf");
 /// settings go next to it.
 const NOTES: &str = "/mnt/us/scribble-board/notes";
 
+/// Only for when powerd looks after sleeping, because it didn't keep out for the clock.
 /// Sleep after this long without a touch. The screen stays readable, so it can be
 /// short. A note that is still open gets longer, to leave time to think.
 const IDLE: Duration = Duration::from_secs(2 * 60);
@@ -41,7 +42,7 @@ impl log::Log for StderrLog {
 
 struct Scribe {
     backend: Rc<KindleBackend>,
-    /// To put back when the clock stops resting.
+    /// To put back when the app stops resting.
     light: Cell<Option<u32>>,
 }
 
@@ -109,6 +110,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let scribe = Scribe { backend: backend.clone(), light: Cell::new(None) };
     let clock = Clock::new(&app, backend.clone(), Rc::new(scribe), settings);
     show_battery(&app);
+    clock.start();
 
     backend.on_resume({
         let clock = clock.clone();
@@ -166,6 +168,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // got lost, they are the way out.
     backend.on_input_asleep({
         let board = board.clone();
+        let clock = clock.clone();
         let last_look = Cell::new(None::<Instant>);
         move || {
             if clock.is_resting() {
@@ -182,6 +185,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     let result = app.run();
+    clock.stop();
     log::info!("closed: {result:?}");
     result
 }

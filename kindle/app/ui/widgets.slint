@@ -5,7 +5,7 @@ export component PushButton inherits Rectangle {
     in property <length> font-size: 22 * root.unit;
     callback tapped();
 
-    property <bool> dark: touch.pressed || root.active;
+    out property <bool> dark: touch.pressed || root.active;
     border-width: 2px;
     border-color: black;
     border-radius: 8 * root.unit;
@@ -21,38 +21,52 @@ export component PushButton inherits Rectangle {
     touch := TouchArea { clicked => { root.tapped(); } }
 }
 
-export component AppTile inherits Rectangle {
-    in property <string> name;
-    // Drawn on a grid of 100 by 100.
+// A button with a picture, drawn on a grid of 100 by 100.
+export component IconButton inherits PushButton {
     in property <string> icon;
-    in property <length> unit;
-    callback tapped();
-
-    border-width: 3 * root.unit;
-    border-color: black;
-    border-radius: 24 * root.unit;
-    background: touch.pressed ? #cccccc : white;
+    // For screen readers.
+    in property <string> name;
+    accessible-role: button;
+    accessible-label: root.name;
     Path {
-        width: parent.width * 0.5;
+        width: 34 * root.unit;
         height: self.width;
         x: (parent.width - self.width) / 2;
-        y: parent.height * 0.15;
+        y: (parent.height - self.height) / 2;
         viewbox-width: 100;
         viewbox-height: 100;
         commands: root.icon;
-        stroke: black;
-        stroke-width: 5 * root.unit;
+        stroke: root.dark ? white : black;
+        stroke-width: 2.5 * root.unit;
         stroke-line-cap: round;
     }
-    Text {
-        width: 100%;
-        y: parent.height * 0.73;
-        text: root.name;
-        font-size: 44 * root.unit;
+}
+
+// The time, as wide as its text.
+export component ClockTime inherits Rectangle {
+    in property <string> time;
+    // AM or PM, or empty.
+    in property <string> half;
+    in property <length> size;
+
+    property <length> half-size: root.size * 0.28;
+    width: digits.width + (root.half == "" ? 0px : half-text.width + root.size * 0.08);
+    height: digits.height;
+    digits := Text {
+        x: 0px;
+        y: 0px;
+        text: root.time;
+        font-size: root.size;
         color: black;
-        horizontal-alignment: center;
     }
-    touch := TouchArea { clicked => { root.tapped(); } }
+    half-text := Text {
+        x: digits.width + root.size * 0.08;
+        // On the same baseline, which is 0.905 times the font size down.
+        y: 0.905 * (root.size - root.half-size);
+        text: root.half;
+        font-size: root.half-size;
+        color: black;
+    }
 }
 
 export component CheckBox inherits Rectangle {

@@ -75,7 +75,8 @@ impl Kindle {
             let step = wait.clamp(Duration::from_millis(1), Duration::from_millis(100));
             self.pass(step);
             let shown = self.app.get_clock_time();
-            let then = self.seconds() - u64::from(self.seconds() % 60 < 2);
+            let then = self.machine.time.get() - Duration::from_millis(1500);
+            let then = then.duration_since(UNIX_EPOCH).unwrap().as_secs();
             let right = |s: u64| format!("{}:{:02}", s / 3600 % 24, s / 60 % 60);
             assert!(
                 shown == right(self.seconds()) || shown == right(then),
@@ -121,7 +122,8 @@ fn keeps_time() {
     let minutes = |n: u64| Duration::from_secs(60 * n);
 
     // Rests a minute after the last touch, and then sleeps nearly all the time.
-    app.invoke_open_clock();
+    clock.start();
+    assert_eq!(app.get_screen(), Screen::Home);
     assert!(clock.in_charge() && machine.held.get());
     kindle.run(Duration::from_secs(50), Sleep::Sound);
     assert!(!clock.is_resting());
@@ -184,16 +186,48 @@ fn keeps_time() {
     clock.resumed(true);
     assert!(!clock.is_resting());
 
-    // Leaving gives the power button back to the Kindle.
-    app.invoke_leave_clock();
-    assert_eq!(app.get_screen(), Screen::Home);
+    // The other apps are left alone for longer, and an open note for longer still.
+    for (screen, limit) in [
+        (Screen::Home, 60),
+        (Screen::Clock, 60),
+        (Screen::Board, 120),
+        (Screen::Settings, 120),
+        (Screen::Typing, 300),
+        (Screen::Drawing, 300),
+    ] {
+        app.set_screen(screen);
+        machine.touched.set(machine.awake.get());
+        kindle.run(Duration::from_secs(limit - 5), Sleep::Sound);
+        assert!(!clock.is_resting(), "{screen:?}");
+        kindle.run(Duration::from_secs(12), Sleep::Sound);
+        assert!(clock.is_resting(), "{screen:?}");
+        // The Kindle suspends as soon as it is asked to, so this can't be left over.
+        machine.suspend.take();
+        clock.wake();
+    }
+
+    // No flash every hour while someone draws.
+    app.set_screen(Screen::Drawing);
+    let refreshes = panel.refreshes.get();
+    for _ in 0..61 {
+        machine.touched.set(machine.awake.get());
+        kindle.run(minutes(1), Sleep::Sound);
+    }
+    assert_eq!(panel.refreshes.get(), refreshes);
+    app.set_screen(Screen::Home);
+
+    // Stopping gives the power button and the front light back to the Kindle.
+    clock.power_button(true);
+    assert!(clock.is_resting() && machine.dimmed.get());
+    clock.stop();
     assert!(!clock.in_charge() && !machine.held.get());
+    assert!(!clock.is_resting() && !machine.dimmed.get());
     clock.power_button(true);
     assert!(!clock.is_resting());
 
     // If powerd doesn't keep out, never rest: waking up again wouldn't work.
     machine.can_hold.set(false);
-    app.invoke_open_clock();
+    clock.start();
     kindle.run(minutes(5), Sleep::Sound);
     assert!(!clock.is_resting() && !clock.in_charge());
 }

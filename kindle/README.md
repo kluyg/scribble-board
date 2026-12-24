@@ -1,19 +1,22 @@
 # Scribble Board
 
 A helper for the fridge or the kitchen counter, on a jailbroken 2022 Kindle Scribe.
-Its home screen has a square for each app:
+Its home screen shows the time and the notes at a glance: the note opened last is big,
+with the clock above it and four more notes. Tap the clock or a note to open its app:
 
 - **Notes**: a shared board. Anyone at home can type a note or draw one with the
   pen, check it off and delete it. The note opened last fills two thirds of the
   screen, with the others as small ones beside or below it. Tap a small note to make
-  it the big one, and tap the big one to edit it. The board stays on the screen while
-  the Kindle sleeps.
-- **Clock**: the time and date, kept right on battery.
-- **Settings**: a 24-hour or 12-hour clock, also for the times on notes.
+  it the big one, and tap the big one to edit it.
+- **Clock**: the time and date, as large as fits.
+- **Settings**: a 24-hour or 12-hour clock, also for the times on notes, and closing
+  the app.
+
+![The home screen in portrait, with the clock, a drawn heart as the big note and four small notes, and in landscape, with the big note on the left](docs/home.png)
 
 ![Notes in portrait, with a drawn heart as the big note and four small notes below it, and in landscape, with a typed list on the left and six small notes on the right](docs/notes.png)
 
-![The home screen, the settings and the clock](docs/home-settings-clock.png)
+![The settings and the clock](docs/settings-clock.png)
 
 Everything turns with the Scribe, in portrait and landscape, either way up.
 
@@ -46,39 +49,38 @@ In KOReader's file browser, open the `documents` folder, hold your finger on
 5 minutes. The home screen opens a few seconds later. It can't run while KOReader is open,
 because KOReader takes touch and the pen for itself.
 
-**Close** on the home screen brings the Kindle's own screen back. If the app freezes,
+**Close Scribble Board** in Settings brings the Kindle's own screen back. If the app freezes,
 hold the power button until the Kindle restarts.
 
 ## Sleep
 
-The Kindle sleeps after 2 minutes without a touch, or 5 while a note is open. The
-open note is saved first. Press the power button to wake it. It also sleeps on a
-press of the power button.
+Without a touch the app goes back to the home screen and rests: after a minute on the
+home screen or the clock, 2 minutes in the notes or Settings, and 5 while a note is
+open. The open note is saved first. The clock stays open if that is what was on the
+screen. A press of the power button does the same right away.
 
-The app leaves the sleeping to the Kindle's own power manager. The Kindle's sleep
-screen stays away because the window manager that shows it is paused.
-
-## Clock
-
-A minute after the last touch, or on a press of the power button, the clock hides
-its button, turns the front light off and suspends the Kindle. It then wakes for a
-moment every minute to draw the new time. The power button brings the button back.
+While resting, the buttons are hidden, the front light is off and the Kindle is
+suspended. It wakes for a moment every minute to draw the new time. Press the power
+button to use it again.
 
 The Kindle's power manager can't do this, as it stays awake for about a minute after
-each wake-up. So while the clock is open, the app tells it to keep out
-(`preventScreenSaver`), sets the wake-up alarm and suspends the Kindle itself. If the
-Kindle refuses to suspend, the clock stays awake: that costs battery, but the time
-stays right. `log.txt` gets a line every hour with the battery level and how often
-suspending worked.
+each wake-up. So the app tells it to keep out (`preventScreenSaver`), sets the wake-up
+alarm and suspends the Kindle itself. If the Kindle refuses to suspend, it stays awake:
+that costs battery, but the time stays right. `log.txt` gets a line every hour with the
+battery level and how often suspending worked.
+
+If the power manager doesn't keep out, it puts the Kindle to sleep by itself. Then the
+notes stay on the screen, without a clock. The Kindle's sleep screen stays away because
+the window manager that shows it is paused.
 
 The clock shows the Kindle's own time, so set the time and the time zone there.
 
 ## Notes
 
-**Draw** and **Type** start a new note, which becomes the big one once it is saved.
+**Draw** and **Type**, on the home screen or in Notes, start a new note, which becomes the big one once it is saved.
 A drawing has a pen, a marker, an eraser and undo. **Done** saves the note, and a note
 left empty is removed. Notes that are checked off go last. If there are more small
-notes than fit, **More** shows the next ones.
+notes than fit, **More** in Notes shows the next ones.
 
 Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
 so replacing the app keeps them. Each is a `.json` file, and a drawing also has a
@@ -116,7 +118,7 @@ cargo test --workspace --lib --tests
 - `app/`: the app
   - `src/board.rs`: what the buttons do
   - `src/notes.rs`: the saved notes
-  - `src/clock.rs`: the clock, and sleeping between minutes
+  - `src/clock.rs`: the time, and sleeping between minutes
   - `src/settings.rs`: the settings
   - `src/power.rs`: sleeping and waking
   - `ui/`: the interface

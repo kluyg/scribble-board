@@ -64,6 +64,10 @@ enum Before {
     Drawn(Drawing),
 }
 
+/// How many sizes of a drawing to keep, so that going back and forth between the home
+/// screen and the notes is quick.
+const THUMBNAIL_SIZES: usize = 2;
+
 struct Thumbnail {
     side: u32,
     done: bool,
@@ -76,8 +80,11 @@ pub struct Board {
     settings: Rc<Settings>,
     store: RefCell<Store>,
     open: RefCell<Option<Open>>,
+    /// Where to go once the open note is done: the home screen or the board.
+    back: Cell<Screen>,
     page: Cell<usize>,
-    thumbnails: RefCell<HashMap<String, Thumbnail>>,
+    /// The newest last.
+    thumbnails: RefCell<HashMap<String, Vec<Thumbnail>>>,
     fell_asleep: Cell<Option<SystemTime>>,
     second_refresh: Timer,
 }
@@ -100,6 +107,7 @@ impl Board {
             settings,
             store: RefCell::new(store),
             open: RefCell::new(None),
+            back: Cell::new(Screen::Home),
             page: Cell::new(0),
             thumbnails: RefCell::default(),
             fell_asleep: Cell::new(None),
@@ -125,12 +133,15 @@ impl Board {
         }
         on!(on_open_notes, |board| {
             board.page.set(0);
-            board.show_board();
+            board.show(Screen::Board);
         });
-        on!(on_leave_notes, |board| {
-            board.app().set_screen(Screen::Home);
-            board.panel.refresh();
+        on!(on_open_notes_at, |board, id| {
+            board.page.set(0);
+            board.opened(&id);
+            board.show(Screen::Board);
         });
+        on!(on_go_home, |board| board.go_home());
+        on!(on_put_away, |board| board.put_away());
         on!(on_new_typed, |board| board.edit(None, Before::Typed(String::new())));
         on!(on_new_drawn, |board| board.edit(None, Before::Drawn(Drawing::new(DRAWING_SIDE))));
         on!(on_show_big, |board, id| {
@@ -141,7 +152,7 @@ impl Board {
         on!(on_open, |board, id| board.open(&id));
         on!(on_toggle_done, |board, id| board.toggle_done(&id));
         on!(on_turn_page, |board, by| board.turn_page(by));
-        on!(on_finish, |board| board.finish());
+        on!(on_finish, |board| board.finish(board.back.get()));
         on!(on_delete_note, |board| board.delete());
         on!(on_choose_tool, |board, tool| board.panel.set_tool(match tool {
             Tool::Pen => PenTool::Pen,
@@ -193,6 +204,8 @@ impl Board {
     fn edit(&self, id: Option<String>, before: Before) {
         let app = self.app();
         app.set_problem("".into());
+        let home = app.get_screen() == Screen::Home;
+        self.back.set(if home { Screen::Home } else { Screen::Board });
         match &before {
             Before::Typed(text) => {
                 app.set_draft(text.into());
@@ -257,15 +270,34 @@ impl Board {
         Ok(new)
     }
 
-    /// Save and go back to the board. If saving fails the note stays open, so that
-    /// nothing is lost.
-    fn finish(&self) {
+    /// Save the open note, if any, and go to this screen. If saving fails the note
+    /// stays open, so that nothing is lost.
+    fn finish(&self, then: Screen) {
+        let was_open = self.open.borrow().is_some();
         match self.save() {
             Ok(()) => {
-                self.app().set_problem("".into());
-                self.show_board();
+                if was_open {
+                    self.app().set_problem("".into());
+                }
+                self.show(then);
             }
             Err(error) => self.problem("Couldn't save this note", &error),
+        }
+    }
+
+    fn go_home(&self) {
+        self.page.set(0);
+        self.show(Screen::Home);
+    }
+
+    /// Nobody is using the app any more: save, and go back to the home screen. The
+    /// Clock app stays open, as it is there to be looked at.
+    fn put_away(&self) {
+        let app = self.app();
+        app.set_confirm(Confirm::Nothing);
+        if !matches!(app.get_screen(), Screen::Home | Screen::Clock) {
+            self.page.set(0);
+            self.finish(Screen::Home);
         }
     }
 
@@ -279,7 +311,7 @@ impl Board {
             self.thumbnails.borrow_mut().remove(&id);
         }
         *self.open.borrow_mut() = None;
-        self.show_board();
+        self.show(self.back.get());
     }
 
     fn toggle_done(&self, id: &str) {
@@ -299,14 +331,15 @@ impl Board {
         self.panel.refresh();
     }
 
-    fn show_board(&self) {
+    /// The home screen or the board.
+    fn show(&self, screen: Screen) {
         self.panel.place(None);
-        self.app().set_screen(Screen::Board);
+        self.app().set_screen(screen);
         self.show_cards();
         self.panel.refresh();
     }
 
-    /// Fill the board from the saved notes.
+    /// Fill the board, or the notes on the home screen, from the saved notes.
     fn show_cards(&self) {
         let app = self.app();
         let store = self.store.borrow();
@@ -363,20 +396,22 @@ impl Board {
 
     fn thumbnail(&self, store: &Store, note: &Note, side: u32) -> std::io::Result<Image> {
         let mut thumbnails = self.thumbnails.borrow_mut();
-        if let Some(known) = thumbnails.get(&note.id)
-            && (known.side, known.done) == (side, note.done)
-        {
+        let sizes = thumbnails.entry(note.id.clone()).or_default();
+        if let Some(known) = sizes.iter().find(|t| (t.side, t.done) == (side, note.done)) {
             return Ok(known.image.clone());
         }
         let image = shrink(&store.drawing(&note.id)?, side, note.done);
-        let thumbnail = Thumbnail { side, done: note.done, image: image.clone() };
-        thumbnails.insert(note.id.clone(), thumbnail);
+        sizes.retain(|t| t.done == note.done);
+        if sizes.len() >= THUMBNAIL_SIZES {
+            sizes.remove(0);
+        }
+        sizes.push(Thumbnail { side, done: note.done, image: image.clone() });
         Ok(image)
     }
 
     fn layout_changed(&self) {
         self.place_drawing();
-        if self.app().get_screen() == Screen::Board {
+        if matches!(self.app().get_screen(), Screen::Home | Screen::Board) {
             self.show_cards();
         }
     }
@@ -389,7 +424,8 @@ impl Board {
             .place(shown.then(|| (app.get_canvas_x(), app.get_canvas_y())));
     }
 
-    /// Leave the notes or the home screen up for as long as the Kindle sleeps.
+    /// powerd is putting the Kindle to sleep, which it only does if it didn't keep out
+    /// for the clock. Leave the notes up for as long as it sleeps.
     pub fn sleep(self: &Rc<Self>) {
         let app = self.app();
         if app.get_asleep() {
@@ -397,14 +433,14 @@ impl Board {
         }
         app.set_confirm(Confirm::Nothing);
         match app.get_screen() {
-            Screen::Home | Screen::Settings => {}
-            // It would stop, and show the wrong time.
-            Screen::Clock => app.invoke_leave_clock(),
-            Screen::Board | Screen::Typing | Screen::Drawing => {
+            Screen::Settings => {}
+            // Not the home screen or the clock: the time would stop, and be wrong.
+            _ => {
                 self.page.set(0);
-                self.finish();
+                self.finish(Screen::Board);
             }
         }
+        app.invoke_stop_clock();
         app.set_asleep(true);
         self.fell_asleep.set(Some(SystemTime::now()));
         self.panel.set_asleep(true);
@@ -421,6 +457,8 @@ impl Board {
         }
         app.set_asleep(false);
         self.panel.set_asleep(false);
+        app.invoke_start_clock();
+        self.put_away();
         self.panel.refresh();
         let slept = self.fell_asleep.take().and_then(|start| start.elapsed().ok());
         log::info!("slept for {slept:?}");

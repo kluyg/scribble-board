@@ -1,5 +1,5 @@
 import { Keyboard } from "keyboard.slint";
-import { PushButton, CheckBox, AppTile } from "widgets.slint";
+import { PushButton, IconButton, CheckBox, ClockTime } from "widgets.slint";
 
 export enum Screen { home, clock, settings, board, typing, drawing }
 export enum Tool { pen, marker, eraser }
@@ -62,6 +62,7 @@ component NoteCard inherits Rectangle {
     in property <length> picture-side;
     // The big note, rather than one of the small ones.
     in property <bool> big;
+    in property <bool> dated: true;
     callback open();
     callback toggle-done();
 
@@ -114,7 +115,7 @@ component NoteCard inherits Rectangle {
             color: black;
             vertical-alignment: center;
         }
-        Text {
+        if root.dated: Text {
             x: parent.width - self.width - (root.big ? 14 : 8) * root.unit;
             height: 100%;
             text: root.card.date;
@@ -219,9 +220,11 @@ export component AppWindow inherits Window {
     in property <string> clock-time;
     // AM or PM, or empty with a 24-hour clock.
     in property <string> clock-half;
-    in property <string> clock-day;
+    // Like Thursday, and 24 December.
+    in property <string> clock-weekday;
+    in property <string> clock-date;
     in property <bool> twelve-hour;
-    // The clock is on its own, and only the power button is sure to bring it back.
+    // The Kindle suspends between minutes, and only the power button is sure to end that.
     in property <bool> clock-resting;
     // The note opened last. Without any notes its id is empty.
     in property <Card> big-card;
@@ -229,7 +232,7 @@ export component AppWindow inherits Window {
     in property <[Card]> cards;
     in property <int> page;
     in property <int> pages: 1;
-    // While asleep nothing reacts to touch, so there are no buttons.
+    // Asleep the way the Kindle does it by itself, without a clock. While asleep nothing reacts to touch, so there are no buttons.
     in property <bool> asleep;
     // In percent, or negative if unknown.
     in property <int> battery: -1;
@@ -250,12 +253,18 @@ export component AppWindow inherits Window {
     // How many of the small notes fit.
     out property <int> cards-per-page: root.columns * root.rows;
 
+    callback go-home();
     callback open-notes();
-    callback leave-notes();
+    // With this one as the big note.
+    callback open-notes-at(string);
     callback open-clock();
-    callback leave-clock();
     callback open-settings();
-    callback leave-settings();
+    callback start-clock();
+    callback stop-clock();
+    // After a change of how to show the time.
+    callback update-clock();
+    // Save what is open and go home, as nobody is there.
+    callback put-away();
     callback choose-twelve-hour(bool);
     callback new-typed();
     callback new-drawn();
@@ -285,19 +294,29 @@ export component AppWindow inherits Window {
     property <length> header: 72 * root.unit;
     property <length> footer: 52 * root.unit;
 
-    // The big note takes two thirds of the screen: the left in landscape, the top in
-    // portrait. The rest has the small notes and the buttons.
+    // In Notes the big note takes two thirds of the screen: the left in landscape, the
+    // top in portrait. The rest has the small notes and the buttons. The home screen is
+    // the same with fewer notes, to make room for the clock: at the top in portrait,
+    // above the small notes in landscape.
+    property <bool> home: root.screen == Screen.home;
+    property <length> clock-band: (root.wide ? 184 : 190) * root.unit;
     property <length> small-strip: 42 * root.unit;
+    property <length> big-y: root.margin + (root.home && !root.wide ? root.clock-band + root.gap : 0px);
     property <length> big-width: root.wide ? root.width * 2 / 3 - root.margin : root.width - 2 * root.margin;
-    property <length> big-height: root.wide ? root.height - 2 * root.margin : root.height * 2 / 3 - root.margin;
+    property <length> big-height: root.wide ? root.height - 2 * root.margin
+        : root.home ? root.height - root.margin - root.footer - 2 * root.gap - 240 * root.unit - root.big-y
+        : root.height * 2 / 3 - root.margin;
     property <length> side-x: root.wide ? root.margin + root.big-width + root.gap : root.margin;
     property <length> side-width: root.width - root.margin - root.side-x;
     property <int> columns: root.wide ? 2 : 4;
-    property <int> rows: root.wide ? 3 : 1;
-    property <length> cards-y: root.margin + (root.wide ? root.header : root.big-height) + root.gap;
-    // Below them, landscape has a row for the pages and one for Home. Portrait has
-    // a single row for everything.
-    property <length> cards-height: root.height - root.margin - root.cards-y - (root.wide ? 2 : 1) * (root.footer + root.gap);
+    property <int> rows: !root.wide ? 1 : root.home ? 2 : 3;
+    property <length> cards-y: root.gap + (!root.wide ? root.big-y + root.big-height
+        : root.margin + (root.home ? root.clock-band : root.header));
+    // Below them, landscape has two rows: for the pages and Home, or on the home screen
+    // for new notes and the rest. Portrait has a single row for everything.
+    property <length> cards-bottom: root.height - root.margin - (root.footer + root.gap)
+        - (!root.wide ? 0px : root.gap + (root.home ? root.header : root.footer));
+    property <length> cards-height: root.cards-bottom - root.cards-y;
     property <length> card-width: (root.side-width - (root.columns - 1) * root.gap) / root.columns;
     property <length> card-height: (root.cards-height - (root.rows - 1) * root.gap) / root.rows;
 
@@ -309,90 +328,175 @@ export component AppWindow inherits Window {
     changed confirm => { root.layout-changed(); }
 
     if root.screen == Screen.home: Rectangle {
-        property <[{name: string, icon: string}]> apps: [
-            {
-                name: "Notes",
-                icon: "M 12 8 H 88 V 66 L 66 92 H 12 Z M 88 66 H 66 V 92 M 28 28 H 72 M 28 46 H 72 M 28 64 H 50",
-            },
-            {
-                name: "Clock",
-                icon: "M 50 6 A 44 44 0 0 1 50 94 A 44 44 0 0 1 50 6 Z M 50 24 V 50 L 68 62",
-            },
-            {
-                name: "Settings",
-                icon: "M 8 24 H 56 M 80 24 H 92 M 80 24 A 12 12 0 0 1 56 24 A 12 12 0 0 1 80 24 Z M 8 50 H 20 M 44 50 H 92 M 44 50 A 12 12 0 0 1 20 50 A 12 12 0 0 1 44 50 Z M 8 76 H 50 M 74 76 H 92 M 74 76 A 12 12 0 0 1 50 76 A 12 12 0 0 1 74 76 Z",
-            },
-        ];
-        property <length> space: 24 * root.unit;
-        property <int> per-row: min(root.wide ? 3 : 2, self.apps.length);
-        property <int> tile-rows: ceil(self.apps.length / self.per-row);
-        property <length> side: root.wide ? 380 * root.unit : (root.width - 2 * root.margin - self.space) / 2;
+        property <length> footer-y: root.height - root.margin - root.footer;
+        property <length> settings-width: 76 * root.unit;
+        property <length> notes-width: 150 * root.unit;
+        // Draw and Type: a row of their own in landscape.
+        property <length> new-width: root.wide ? (root.side-width - root.gap) / 2 : 120 * root.unit;
+        property <length> new-height: root.wide ? root.header : root.footer;
+        property <length> new-x: root.wide ? root.side-x
+            : root.width - root.margin - self.settings-width - 2 * (self.new-width + root.gap);
+        property <length> new-y: root.wide ? self.footer-y - root.gap - root.header : self.footer-y;
+        property <length> notes-x: root.wide ? root.width - root.margin - self.settings-width - root.gap - self.notes-width
+            : self.new-x - root.gap - self.notes-width;
 
-        for app[index] in self.apps: AppTile {
+        // The clock.
+        Rectangle {
+            x: root.wide ? root.side-x : root.margin;
+            y: root.margin;
+            width: root.wide ? root.side-width : root.big-width;
+            height: root.clock-band;
+            ClockTime {
+                x: 0px;
+                // The digits themselves are 0.7 times as high as the font size.
+                y: root.wide ? -0.15 * self.size : (parent.height - self.height) / 2;
+                // With AM or PM it is about 3.1 times as wide as the font size.
+                size: (root.clock-half == "" ? (root.wide ? 148 : 210) : (root.wide ? 120 : 188)) * root.unit;
+                time: root.clock-time;
+                half: root.clock-half;
+            }
+            if !root.wide: Text {
+                x: parent.width - self.width;
+                height: 100%;
+                text: root.clock-weekday + "\n" + root.clock-date;
+                font-size: 46 * root.unit;
+                color: black;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            if root.wide: Text {
+                x: 0px;
+                y: parent.height - self.height - 8 * root.unit;
+                text: root.clock-weekday + ", " + root.clock-date;
+                font-size: 31 * root.unit;
+                color: black;
+            }
+            TouchArea { clicked => { root.open-clock(); } }
+        }
+
+        if root.big-card.id != "": NoteCard {
+            big: true;
+            dated: false;
             unit: root.unit;
-            width: parent.side;
-            height: parent.side;
-            x: (parent.width - parent.per-row * (parent.side + parent.space) + parent.space) / 2 + mod(index, parent.per-row) * (parent.side + parent.space);
-            y: (parent.height - parent.tile-rows * (parent.side + parent.space) + parent.space) / 2 + floor(index / parent.per-row) * (parent.side + parent.space);
-            name: app.name;
-            icon: app.icon;
-            tapped => {
-                if (index == 0) { root.open-notes(); }
-                if (index == 1) { root.open-clock(); }
-                if (index == 2) { root.open-settings(); }
+            strip: root.strip;
+            picture-side: root.big-picture-side;
+            card: root.big-card;
+            x: root.margin;
+            y: root.big-y;
+            width: root.big-width;
+            height: root.big-height;
+            open => { root.open-notes-at(root.big-card.id); }
+            toggle-done => { root.toggle-done(root.big-card.id); }
+        }
+        if root.big-card.id == "": Rectangle {
+            x: root.margin;
+            y: root.big-y;
+            width: root.big-width;
+            height: root.big-height;
+            border-width: 2px;
+            border-color: black;
+            border-radius: 10 * root.unit;
+            Text {
+                text: root.clock-resting ? "No notes yet" : "No notes yet.\nTap Draw or Type to leave the first one.";
+                font-size: 30 * root.unit;
+                color: #444444;
+                horizontal-alignment: center;
             }
         }
-        Text {
-            x: root.margin;
-            y: root.height - root.margin - root.footer;
-            width: parent.width - 2 * root.margin - 130 * root.unit;
+        for card[index] in root.cards: NoteCard {
+            dated: false;
+            unit: root.unit;
+            strip: root.small-strip;
+            picture-side: root.picture-side;
+            card: card;
+            x: root.side-x + mod(index, root.columns) * (root.card-width + root.gap);
+            y: root.cards-y + floor(index / root.columns) * (root.card-height + root.gap);
+            width: root.card-width;
+            height: root.card-height;
+            open => { root.open-notes-at(card.id); }
+            toggle-done => { root.toggle-done(card.id); }
+        }
+
+        if root.clock-resting: Text {
+            x: root.side-x;
+            y: parent.new-y;
+            width: root.side-width;
+            height: root.height - root.margin - self.y;
+            text: root.battery >= 0 && root.battery <= 20 ? "Battery low: \{root.battery}%"
+                : root.wide ? "Press the power button\nto leave a note" : "Press the power button to leave a note";
+            font-size: 24 * root.unit;
+            color: black;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        if !root.clock-resting: Text {
+            x: root.side-x;
+            y: parent.footer-y;
+            width: parent.notes-x - root.gap - self.x;
             height: root.footer;
-            text: root.problem != "" ? root.problem
-                : root.battery >= 0 && root.battery <= 20 ? "Battery low: \{root.battery}%"
-                // This would go stale on a sleeping screen.
-                : root.asleep ? "Press the power button to start"
-                : root.battery < 0 ? "" : "Battery \{root.battery}%";
+            text: root.battery < 0 ? "" : root.battery <= 20 ? "Battery low: \{root.battery}%" : "Battery \{root.battery}%";
             font-size: 20 * root.unit;
             color: black;
+            wrap: word-wrap;
             vertical-alignment: center;
-            overflow: elide;
         }
-        if !root.asleep: PushButton {
+        if !root.clock-resting: PushButton {
+            unit: root.unit;
+            x: parent.notes-x;
+            y: parent.footer-y;
+            width: parent.notes-width;
+            height: root.footer;
+            font-size: 26 * root.unit;
+            label: "All notes";
+            tapped => { root.open-notes(); }
+        }
+        if !root.clock-resting: PushButton {
+            unit: root.unit;
+            x: parent.new-x;
+            y: parent.new-y;
+            width: parent.new-width;
+            height: parent.new-height;
+            font-size: (root.wide ? 30 : 26) * root.unit;
+            label: "Draw";
+            tapped => { root.new-drawn(); }
+        }
+        if !root.clock-resting: PushButton {
+            unit: root.unit;
+            x: parent.new-x + parent.new-width + root.gap;
+            y: parent.new-y;
+            width: parent.new-width;
+            height: parent.new-height;
+            font-size: (root.wide ? 30 : 26) * root.unit;
+            label: "Type";
+            tapped => { root.new-typed(); }
+        }
+        if !root.clock-resting: IconButton {
             unit: root.unit;
             x: root.width - root.margin - self.width;
-            y: root.height - root.margin - root.footer;
-            width: 110 * root.unit;
+            y: parent.footer-y;
+            width: parent.settings-width;
             height: root.footer;
-            label: "Close";
-            tapped => { root.confirm = Confirm.quit; }
+            name: "Settings";
+            icon: "M 8 24 H 56 M 80 24 H 92 M 80 24 A 12 12 0 0 1 56 24 A 12 12 0 0 1 80 24 Z M 8 50 H 20 M 44 50 H 92 M 44 50 A 12 12 0 0 1 20 50 A 12 12 0 0 1 44 50 Z M 8 76 H 50 M 74 76 H 92 M 74 76 A 12 12 0 0 1 50 76 A 12 12 0 0 1 74 76 Z";
+            tapped => { root.open-settings(); }
         }
     }
 
     if root.screen == Screen.clock: Rectangle {
-        // As wide as fits: five characters take about 2.5 times the font size, and
-        // AM or PM with its space about 0.5 times.
-        property <length> digit-size: (root.width - 2 * root.margin) / (root.clock-half == "" ? 2.6 : 3.15);
-        property <length> half-size: self.digit-size * 0.28;
-        property <length> half-space: self.digit-size * 0.08;
-        digits := Text {
-            x: (parent.width - self.width - (root.clock-half == "" ? 0px : half.width + parent.half-space)) / 2;
+        ClockTime {
+            x: (parent.width - self.width) / 2;
             y: parent.height / 2 - self.height * 0.62;
-            text: root.clock-time;
-            font-size: parent.digit-size;
-            color: black;
-        }
-        half := Text {
-            x: digits.x + digits.width + parent.half-space;
-            // On the same baseline, which is 0.905 times the font size down.
-            y: digits.y + 0.905 * (parent.digit-size - parent.half-size);
-            text: root.clock-half;
-            font-size: parent.half-size;
-            color: black;
+            // As wide as fits: five characters take about 2.5 times the font size, and
+            // AM or PM with its space about 0.5 times.
+            size: (root.width - 2 * root.margin) / (root.clock-half == "" ? 2.6 : 3.15);
+            time: root.clock-time;
+            half: root.clock-half;
         }
         Text {
             width: 100%;
             y: parent.height / 2 + (root.width - 2 * root.margin) / 2.6 * 0.5;
-            text: root.clock-day;
+            text: root.clock-weekday + ", " + root.clock-date;
             font-size: (root.wide ? 64 : 54) * root.unit;
             color: black;
             horizontal-alignment: center;
@@ -416,7 +520,7 @@ export component AppWindow inherits Window {
             width: 110 * root.unit;
             height: root.footer;
             label: "Home";
-            tapped => { root.leave-clock(); }
+            tapped => { root.go-home(); }
         }
     }
 
@@ -457,6 +561,16 @@ export component AppWindow inherits Window {
             font-size: 22 * root.unit;
             color: #444444;
         }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.margin;
+            y: root.margin + root.header + 290 * root.unit;
+            width: 420 * root.unit;
+            height: 90 * root.unit;
+            font-size: 30 * root.unit;
+            label: "Close Scribble Board";
+            tapped => { root.confirm = Confirm.quit; }
+        }
         Text {
             x: root.margin;
             y: root.height - root.margin - root.footer;
@@ -475,7 +589,7 @@ export component AppWindow inherits Window {
             width: 110 * root.unit;
             height: root.footer;
             label: "Home";
-            tapped => { root.leave-settings(); }
+            tapped => { root.go-home(); }
         }
     }
 
@@ -564,7 +678,7 @@ export component AppWindow inherits Window {
             width: parent.home-width;
             height: root.footer;
             label: "Home";
-            tapped => { root.leave-notes(); }
+            tapped => { root.go-home(); }
         }
 
         Text {
@@ -668,11 +782,11 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Elsewhere the footer shows problems.
-    if root.problem != "" && (root.screen == Screen.typing || root.screen == Screen.drawing): Rectangle {
+    // Elsewhere the footer shows problems. On the home screen this leaves the clock free.
+    if root.problem != "" && (root.home || root.screen == Screen.typing || root.screen == Screen.drawing): Rectangle {
         x: root.margin;
-        y: root.margin;
-        width: root.width - 2 * root.margin;
+        y: root.home ? root.big-y : root.margin;
+        width: root.home ? root.big-width : root.width - 2 * root.margin;
         height: 64 * root.unit;
         background: black;
         Text {
