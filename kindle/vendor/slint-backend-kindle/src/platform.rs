@@ -17,6 +17,7 @@ use crate::power::{arm_wakealarm, find_wakealarm, suspend_to_mem};
 use crate::touch::{TouchInput, has_accelerometer};
 use crate::wakeup::{self, KindleEventLoopProxy, Queue, Wakeup};
 use crate::ink::{InkLayer, Rect};
+use crate::orientation::{Orientation, TurnSensor};
 use crate::pen::{PenInput, PenSample};
 use crate::{OnWakeCallback, PenControl, StrokeInfo, WakeSchedule};
 
@@ -156,21 +157,21 @@ impl Platform for KindlePlatform {
         let mut rgb_buffer = vec![Rgb8Pixel::default(); width * frame_buffer.height as usize];
         let mut gray_buffer = vec![0u8; width];
 
-        let render_offset = launch_render_offset();
-        let add_launch_offset = |app_rotation: u32| (app_rotation + render_offset) % 360;
+        let mut turn_sensor = TurnSensor::open();
+        let mut orientation = Orientation::at_launch(launch_render_offset(), turn_sensor.as_ref());
         // 90 or 270 rotated window is landscape mode
         let (panel_width, panel_height) = (frame_buffer.width, frame_buffer.height);
-        let window_size = |app_rotation: u32| {
-            if add_launch_offset(app_rotation).is_multiple_of(180) {
+        let window_size = |picture_rotation: u32| {
+            if picture_rotation.is_multiple_of(180) {
                 slint::PhysicalSize::new(panel_width, panel_height)
             } else {
                 slint::PhysicalSize::new(panel_height, panel_width)
             }
         };
-        let panel_flipped = render_offset == 180;
-        log::info!("screen: started upside down: {panel_flipped}");
         let flip = |x: f32, y: f32| (panel_width as f32 - 1.0 - x, panel_height as f32 - 1.0 - y);
-        let mut applied_rotation = self.rotation.load(Ordering::Relaxed);
+        let mut applied_rotation = orientation
+            .turns(self.rotation.load(Ordering::Relaxed), false)
+            .picture;
         self.window.set_size(window_size(applied_rotation));
         let _ = self
             .window
@@ -204,6 +205,7 @@ impl Platform for KindlePlatform {
 
             // [0] - touch events file descriptor
             // [1] - wakeup pipe for userland application threads
+            // [2] - pen, [3] - motion sensor
             let mut file_descriptors = [
                 libc::pollfd {
                     fd: touch_input.fd(),
@@ -221,11 +223,16 @@ impl Platform for KindlePlatform {
                     events: libc::POLLIN,
                     revents: 0,
                 },
+                libc::pollfd {
+                    fd: turn_sensor.as_ref().map_or(-1, |sensor| sensor.fd()),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
             ];
 
             // Block until an fd has activity or the timeout expires.
             // Retry on EINTR, bail on any other error.
-            // SAFETY: fds is a valid 2-element array while poll runs.
+            // SAFETY: fds is a valid 4-element array while poll runs.
             let poll_result = unsafe {
                 libc::poll(
                     file_descriptors.as_mut_ptr(),
@@ -275,11 +282,36 @@ impl Platform for KindlePlatform {
                 pen_input = None;
             }
 
+            if file_descriptors[3].revents & err_bits != 0 {
+                log::error!("turn sensor: device went away, continuing without it");
+                turn_sensor = None;
+            }
+
             // Touch activity counts as user interaction, so it resets the
             // suspend countdown
             if (file_descriptors[0].revents | file_descriptors[2].revents) & libc::POLLIN != 0 {
                 last_interaction = Instant::now();
             }
+
+            if let Some(held) = turn_sensor.as_ref().and_then(|sensor| sensor.read())
+                && orientation.turn_to(held)
+            {
+                log::info!("held: turned to {held:?}");
+                // Don't carry a stroke or a tap over to the other end.
+                if matches!(stroke, Stroke::Pointer) {
+                    let _ = self
+                        .window
+                        .dispatch_event_with_result(WindowEvent::PointerExited);
+                }
+                stroke = Stroke::None;
+                ink.turn_over();
+                self.window.request_redraw();
+            }
+            let turns = orientation.turns(
+                self.rotation.load(Ordering::Relaxed),
+                self.pen.flip_input.get(),
+            );
+            let (input_flipped, picture_flipped) = (turns.input == 180, turns.picture == 180);
 
             pen_samples.clear();
             if let Some(pen) = pen_input.as_mut() {
@@ -288,13 +320,12 @@ impl Platform for KindlePlatform {
             let batch_start = Instant::now();
             let mut changed: Option<Rect> = None;
             for sample in &pen_samples {
-                // Like touch, the pen is taken to report upright positions.
-                let (x, y) = if self.pen.flip.get() {
+                let (x, y) = if input_flipped {
                     flip(sample.x, sample.y)
                 } else {
                     (sample.x, sample.y)
                 };
-                let (panel_x, panel_y) = if panel_flipped { flip(x, y) } else { (x, y) };
+                let (panel_x, panel_y) = if picture_flipped { flip(x, y) } else { (x, y) };
                 let position = LogicalPosition::new(x, y);
                 let button = PointerEventButton::Left;
 
@@ -353,10 +384,10 @@ impl Platform for KindlePlatform {
             }
 
             let pen_near = pen_input.as_ref().is_some_and(|pen| pen.near());
-            touch_input.poll(&self.window, applied_rotation, pen_near);
+            touch_input.poll(&self.window, turns.input, pen_near);
 
             if let Some((x, y, w, h)) = self.pen.area.take() {
-                let (x, y) = if panel_flipped {
+                let (x, y) = if picture_flipped {
                     (panel_width as f32 - x - w, panel_height as f32 - y - h)
                 } else {
                     (x, y)
@@ -386,15 +417,18 @@ impl Platform for KindlePlatform {
 
             let black_and_white = self.black_and_white.load(Ordering::Relaxed);
 
-            let app_rotation = self.rotation.load(Ordering::Relaxed);
-            let rotation_changed = app_rotation != applied_rotation;
+            // Read again, since a callback above may have changed it.
+            let picture_rotation = orientation
+                .turns(self.rotation.load(Ordering::Relaxed), false)
+                .picture;
+            let rotation_changed = picture_rotation != applied_rotation;
             if rotation_changed {
-                applied_rotation = app_rotation;
-                self.window.set_size(window_size(app_rotation));
+                applied_rotation = picture_rotation;
+                self.window.set_size(window_size(picture_rotation));
                 self.window.request_redraw();
             }
             self.window.draw_if_needed(|renderer| {
-                renderer.set_rendering_rotation(match add_launch_offset(applied_rotation) {
+                renderer.set_rendering_rotation(match applied_rotation {
                     90 => RenderingRotation::Rotate90,
                     180 => RenderingRotation::Rotate180,
                     270 => RenderingRotation::Rotate270,
@@ -479,9 +513,13 @@ fn duration_to_ms(d: Duration) -> libc::c_int {
 }
 
 /// Devices with an accelerometer let the framework flip its UI 180° when
-/// held the other way up. Touch input then already arrives flipped, but the
-/// framebuffer does not, so rendering has to compensate by whatever the
-/// framework thinks is up when the app starts. 
+/// held the other way up. Upstream turns the picture to match whatever the
+/// framework thinks is up when the app starts.
+///
+/// The Scribe's launcher pauses the window manager first, so this most likely
+/// gets no answer there and the picture is left as the framework turned it. That
+/// looked right on a Scribe held upside down. Asking before the pause would turn
+/// it a second time, so the launcher's answer is only used for input.
 fn launch_render_offset() -> u32 {
     let flipped = has_accelerometer()
         && std::process::Command::new("lipc-get-prop")

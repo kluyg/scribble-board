@@ -19,6 +19,7 @@
 
 mod framebuffer;
 mod ink;
+mod orientation;
 mod pen;
 mod platform;
 mod power;
@@ -40,7 +41,7 @@ use std::time::Duration;
 pub(crate) struct PenControl {
     pub(crate) area: Cell<Option<(f32, f32, f32, f32)>>,
     pub(crate) clear: Cell<bool>,
-    pub(crate) flip: Cell<bool>,
+    pub(crate) flip_input: Cell<bool>,
     pub(crate) on_stroke: RefCell<Option<Box<dyn FnMut(StrokeInfo)>>>,
 }
 
@@ -145,10 +146,10 @@ impl<State> KindleBackend<State> {
         self.window.request_redraw();
     }
 
-    /// Turn pen positions by 180 degrees, in case the digitizer is mounted or
-    /// reported the other way up.
-    pub fn set_pen_flipped(&self, flipped: bool) {
-        self.pen.flip.set(flipped);
+    /// Turn touch and pen positions by 180 degrees, in case the Kindle reported
+    /// the wrong way up when the app started.
+    pub fn set_input_flipped(&self, flipped: bool) {
+        self.pen.flip_input.set(flipped);
     }
 
     /// Run `callback` each time the pen is lifted after drawing.

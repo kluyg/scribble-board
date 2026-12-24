@@ -17,7 +17,7 @@ const BTN_TOUCH: u16 = 0x14a;
 const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
 
 /// `_IOR('E', nr, size)`
-const fn evio_read(nr: u32, size: u32) -> libc::c_ulong {
+pub(crate) const fn evio_read(nr: u32, size: u32) -> libc::c_ulong {
     ((2u32 << 30) | (size << 16) | ((b'E' as u32) << 8) | nr) as libc::c_ulong
 }
 
@@ -25,12 +25,12 @@ const fn evio_read(nr: u32, size: u32) -> libc::c_ulong {
 /// is spelled out rather than taken from `libc`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct RawEvent {
+pub(crate) struct RawEvent {
     seconds: u32,
     microseconds: u32,
-    kind: u16,
-    code: u16,
-    value: i32,
+    pub kind: u16,
+    pub code: u16,
+    pub value: i32,
 }
 
 /// Position in panel pixels, pressure from 0.0 to 1.0.

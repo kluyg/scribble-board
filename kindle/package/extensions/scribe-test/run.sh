@@ -96,6 +96,11 @@ if [ -f /etc/upstart/statusbar.conf ]; then
 fi
 # Give the launcher time to finish drawing before it is paused.
 sleep 1
+# Which way up the Kindle is held. This has to be asked before awesome, which
+# answers it, is paused.
+KINDLE_HELD=$(lipc-get-prop com.lab126.winmgr accelerometer 2>/dev/null)
+export KINDLE_HELD
+say "held: ${KINDLE_HELD:-no answer}"
 # volumd is paused so that plugging in USB can't remove the drive mid-test.
 killall -STOP awesome volumd 2>/dev/null
 

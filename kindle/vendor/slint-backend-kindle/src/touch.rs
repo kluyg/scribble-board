@@ -70,7 +70,8 @@ pub(crate) struct TouchInput {
     ignored: bool,
     screen_width: f32,
     screen_height: f32,
-    /// Rotation the panel is currently drawn with, handed over on each poll.
+    /// Rotation to undo, handed over on each poll. The panel's own positions
+    /// never turn, so this isn't always the rotation the picture is drawn with.
     rotation: u32,
     /// Maximum raw X value reported by the touch controller (from EVIOCGABS).
     max_x: f32,
@@ -279,8 +280,6 @@ impl TouchInput {
         let _ = window.dispatch_event_with_result(pointer_event);
     }
 
-    /// Only the app's rotation is undone, not the launch offset: when the
-    /// framework has flipped the display it already flips touch but not pixels.
     fn logical_position(&self) -> LogicalPosition {
         let (x, y) = undo_rotation(
             self.x,

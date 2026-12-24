@@ -37,7 +37,7 @@ export component AppWindow inherits Window {
 
     callback key(string);
     callback clear-ink();
-    callback flip-pen();
+    callback flip-input();
     callback quit();
 
     title: "Scribe test";
@@ -91,7 +91,7 @@ export component AppWindow inherits Window {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            PushButton { unit: root.unit; label: "Flip pen"; tapped => { root.flip-pen(); } }
+            PushButton { unit: root.unit; label: "Flip input"; tapped => { root.flip-input(); } }
             PushButton { unit: root.unit; label: "Clear"; tapped => { root.clear-ink(); } }
         }
         Text { text: "Pen: " + root.pen-status; color: black; }

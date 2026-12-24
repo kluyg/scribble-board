@@ -6,10 +6,11 @@ The examples are left out. These changes were made for the Scribe:
 
 - `src/pen.rs` (new): reads the pen, with pressure and the eraser end.
 - `src/ink.rs` (new): keeps pen strokes and draws them without a Slint redraw.
+- `src/orientation.rs` (new): turns touch and pen to match how the Scribe is held, and turns everything when it is turned over.
 - `src/platform.rs`: handles pen input, turns off cursor blinking and restores the previous screen on exit.
 - `src/touch.rs`: ignores touches while the pen is near, so a resting palm does nothing.
 - `src/framebuffer/`: adds a fast black-and-white refresh for ink, and sets the two history waveforms for MediaTek Kindles.
-- `src/lib.rs`: adds `set_ink_area`, `clear_ink`, `set_pen_flipped` and `on_stroke`.
+- `src/lib.rs`: adds `set_ink_area`, `clear_ink`, `set_input_flipped` and `on_stroke`.
 
 The example in the crate's documentation needs font files that aren't in the
 crate, so its doctest doesn't compile. Run tests with `--lib --tests`.

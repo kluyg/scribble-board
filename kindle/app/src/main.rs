@@ -42,13 +42,13 @@ fn main() -> Result<(), slint::PlatformError> {
         let backend = backend.clone();
         move || backend.clear_ink()
     });
-    app.on_flip_pen({
+    app.on_flip_input({
         let backend = backend.clone();
         let flipped = Cell::new(false);
         move || {
             flipped.set(!flipped.get());
-            log::info!("pen: flipped by hand: {}", flipped.get());
-            backend.set_pen_flipped(flipped.get());
+            log::info!("touch and pen: flipped by hand: {}", flipped.get());
+            backend.set_input_flipped(flipped.get());
         }
     });
     backend.on_stroke({

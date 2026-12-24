@@ -78,6 +78,18 @@ impl InkLayer {
         self.last = None;
     }
 
+    /// Turn the ink and its area by 180 degrees, along with the picture.
+    pub(crate) fn turn_over(&mut self) {
+        self.inked.reverse();
+        self.last = None;
+        self.area = self.area.map(|a| Rect {
+            x0: self.width - a.x1,
+            y0: self.height - a.y1,
+            x1: self.width - a.x0,
+            y1: self.height - a.y0,
+        });
+    }
+
     pub(crate) fn lift(&mut self) {
         self.last = None;
     }
@@ -172,6 +184,16 @@ mod tests {
         assert!(ink.is_inked(149, 100) && !ink.is_inked(150, 100));
         ink.lift();
         assert_eq!(ink.stroke_to(10.0, 10.0, 1.0, false), None);
+    }
+
+    #[test]
+    fn turns_over_with_the_picture() {
+        let mut ink = InkLayer::new(200, 300);
+        ink.set_area(Rect { x0: 10, y0: 20, x1: 100, y1: 120 });
+        ink.stroke_to(50.0, 60.0, 0.5, false);
+        ink.turn_over();
+        assert_eq!(ink.area(), Some(Rect { x0: 100, y0: 180, x1: 190, y1: 280 }));
+        assert!(ink.is_inked(149, 239) && !ink.is_inked(50, 60));
     }
 
     #[test]
