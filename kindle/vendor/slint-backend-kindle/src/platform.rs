@@ -147,7 +147,6 @@ impl Platform for KindlePlatform {
 
         let mut pen_input = PenInput::open(frame_buffer.width, frame_buffer.height);
         let mut pen_samples: Vec<PenSample> = Vec::new();
-        let mut ink = InkLayer::new(frame_buffer.width, frame_buffer.height);
         let mut ink_updates = UpdatePacer::default();
         let mut stroke = Stroke::None;
 
@@ -171,7 +170,7 @@ impl Platform for KindlePlatform {
             slint::PhysicalSize::new(width, height)
         };
         let mut applied_rotation = orientation
-            .turns(self.rotation.load(Ordering::Relaxed), false)
+            .turns(self.rotation.load(Ordering::Relaxed))
             .picture;
         self.window.set_size(window_size(applied_rotation));
         let _ = self
@@ -210,7 +209,7 @@ impl Platform for KindlePlatform {
             if let Some(wait) = ink_updates.wait(Instant::now()) {
                 wake_within(wait);
             }
-            if turn_sensor.is_some() {
+            if turn_sensor.is_some() && !self.pen.asleep.get() {
                 wake_within(TurnSensor::CHECK_INTERVAL);
             }
 
@@ -304,6 +303,7 @@ impl Platform for KindlePlatform {
                 last_interaction = Instant::now();
             }
 
+            let asleep = self.pen.asleep.get();
             if let Some(held) = turn_sensor.as_mut().and_then(|sensor| sensor.read())
                 && orientation.turn_to(held)
             {
@@ -315,18 +315,28 @@ impl Platform for KindlePlatform {
                         .dispatch_event_with_result(WindowEvent::PointerExited);
                 }
                 stroke = Stroke::None;
-                ink.lift();
+                self.pen.ink.borrow_mut().lift();
                 ink_updates.cancel();
                 self.window.request_redraw();
             }
-            let turns = orientation.turns(
-                self.rotation.load(Ordering::Relaxed),
-                self.pen.flip_input.get(),
-            );
+            let turns = orientation.turns(self.rotation.load(Ordering::Relaxed));
 
             pen_samples.clear();
             if let Some(pen) = pen_input.as_mut() {
                 pen.read_samples(&mut pen_samples);
+            }
+            // The pen also reports while it hovers, such as when it is put away
+            // next to the screen. Only contact counts as use.
+            let pen_used = pen_samples.iter().any(|sample| sample.touching);
+            if asleep {
+                pen_samples.clear();
+                if matches!(stroke, Stroke::Pointer) {
+                    let _ = self
+                        .window
+                        .dispatch_event_with_result(WindowEvent::PointerExited);
+                }
+                stroke = Stroke::None;
+                self.pen.ink.borrow_mut().lift();
             }
             let batch_start = Instant::now();
             let mut changed: Option<Rect> = None;
@@ -336,7 +346,7 @@ impl Platform for KindlePlatform {
                 let button = PointerEventButton::Left;
 
                 if sample.touching && matches!(stroke, Stroke::None) {
-                    stroke = if ink.area().is_some_and(|a| a.contains(x, y)) {
+                    stroke = if self.pen.ink.borrow().area().is_some_and(|a| a.contains(x, y)) {
                         Stroke::Ink(Instant::now(), StrokeInfo::default())
                     } else {
                         let _ = self.window.dispatch_event_with_result(
@@ -351,7 +361,12 @@ impl Platform for KindlePlatform {
                         info.max_pressure = info.max_pressure.max(sample.pressure);
                         info.eraser |= sample.eraser;
                         let dirty =
-                            ink.stroke_to(x, y, sample.pressure, sample.eraser);
+                            self.pen.ink.borrow_mut().stroke_to(
+                                x,
+                                y,
+                                sample.pressure,
+                                sample.eraser,
+                            );
                         changed = match (changed, dirty) {
                             (Some(a), Some(b)) => Some(a.union(b)),
                             (a, b) => a.or(b),
@@ -361,7 +376,7 @@ impl Platform for KindlePlatform {
                         info.duration = started.elapsed();
                         let info = *info;
                         stroke = Stroke::None;
-                        ink.lift();
+                        self.pen.ink.borrow_mut().lift();
                         if let Some(callback) = self.pen.on_stroke.borrow_mut().as_mut() {
                             callback(info);
                         }
@@ -382,6 +397,7 @@ impl Platform for KindlePlatform {
             }
             if let Some(rect) = changed {
                 let rect = view(applied_rotation).rect_to_panel(rect);
+                let ink = self.pen.ink.borrow();
                 draw_ink(&mut frame_buffer, &ink, &rgb_buffer, view(applied_rotation), rect);
                 ink_updates.add(rect);
             }
@@ -391,24 +407,35 @@ impl Platform for KindlePlatform {
                 if let Stroke::Ink(_, info) = &mut stroke {
                     info.updates += 1;
                     info.slowest_update = info.slowest_update.max(batch_start.elapsed());
-                } else {
-                    frame_buffer.log_time_until_shown();
                 }
             }
 
             let pen_near = pen_input.as_ref().is_some_and(|pen| pen.near());
-            touch_input.poll(&self.window, view(turns.input), pen_near);
+            let touched = file_descriptors[0].revents & libc::POLLIN != 0;
+            touch_input.poll(&self.window, view(turns.input), pen_near || asleep);
+            if touched || pen_used {
+                if !asleep {
+                    self.pen.last_input.set(Instant::now());
+                } else if let Some(callback) = self.pen.on_input_asleep.borrow_mut().as_mut() {
+                    callback();
+                }
+            }
 
             // Read again, since a callback above may have changed it.
             let picture_rotation = orientation
-                .turns(self.rotation.load(Ordering::Relaxed), false)
+                .turns(self.rotation.load(Ordering::Relaxed))
                 .picture;
             let rotation_changed = picture_rotation != applied_rotation;
             if rotation_changed {
+                let size = window_size(picture_rotation);
+                if size != window_size(applied_rotation) {
+                    // The drawing is placed for the old layout. The app places it
+                    // again below. After a half turn the layout is still the same,
+                    // so the app wouldn't notice.
+                    self.pen.ink.borrow_mut().place(None);
+                }
                 applied_rotation = picture_rotation;
-                // The ink area is in the old layout. The app sends a new one below.
-                ink.forget_area();
-                self.window.set_size(window_size(picture_rotation));
+                self.window.set_size(size);
                 self.window.request_redraw();
             }
 
@@ -416,18 +443,9 @@ impl Platform for KindlePlatform {
             // the first picture is already the right one.
             slint::platform::update_timers_and_animations();
 
-            if let Some((x, y, w, h)) = self.pen.area.take() {
-                ink.set_area(Rect {
-                    x0: x.max(0.0) as usize,
-                    y0: y.max(0.0) as usize,
-                    x1: (x + w).max(0.0) as usize,
-                    y1: (y + h).max(0.0) as usize,
-                });
-                log::info!("pen: ink area {:?}", ink.area());
-            }
-            if self.pen.clear.take() {
-                ink.clear();
+            if self.pen.ink_changed.take() {
                 ink_updates.cancel();
+                let ink = self.pen.ink.borrow();
                 if let Some(area) = ink.area() {
                     let area = view(applied_rotation).rect_to_panel(area);
                     draw_ink(&mut frame_buffer, &ink, &rgb_buffer, view(applied_rotation), area);
@@ -442,6 +460,8 @@ impl Platform for KindlePlatform {
             }
             let black_and_white = self.black_and_white.load(Ordering::Relaxed);
             let picture_view = view(applied_rotation);
+            let ink = self.pen.ink.borrow();
+            let full_refresh = self.pen.full_refresh.take() || rotation_changed;
             let ink_on_panel = ink.area().map(|area| picture_view.rect_to_panel(area));
             self.window.draw_if_needed(|renderer| {
                 renderer.set_rendering_rotation(match applied_rotation {
@@ -450,7 +470,7 @@ impl Platform for KindlePlatform {
                     270 => RenderingRotation::Rotate270,
                     _ => RenderingRotation::NoRotation,
                 });
-                if rotation_changed {
+                if full_refresh {
                     renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
                     renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
                 }
@@ -483,9 +503,9 @@ impl Platform for KindlePlatform {
                     frame_buffer.write_line(y0 + row, x0..x0 + w, gray);
                 }
 
-                // A rotation change rewrites every pixel so we refresh the whole panel
-                // so no ghost of the old orientation survives.
-                if rotation_changed {
+                // Every pixel was drawn again, so refresh the whole panel. No ghost
+                // of the old picture survives.
+                if full_refresh {
                     frame_buffer.refresh_full();
                 } else {
                     frame_buffer.refresh_region(origin, size);

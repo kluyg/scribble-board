@@ -1,60 +1,59 @@
-# Scribe test app
+# Scribble Board
 
-A small app that checks the riskiest parts of building for a jailbroken 2022
-Kindle Scribe: showing text, typing on an on-screen keyboard and drawing with
-the pen. It is written in Rust with [Slint](https://slint.dev).
+A shared board for the fridge or the kitchen counter, on a jailbroken 2022 Kindle
+Scribe. Anyone at home can type a note or draw one with the pen, check it off and
+delete it. The board stays on the screen while the Kindle sleeps. It is written in
+Rust with [Slint](https://slint.dev).
 
-It works on a 2022 Scribe with firmware 5.20.3.0.2, started from KOReader: typing,
-fast pen strokes and turning the Scribe while the app is open.
+Made for firmware 5.20.3.0.2. Typing, the pen and turning the Scribe were confirmed
+there with an earlier test app. Sleeping with the board on screen hasn't been
+tried on a Scribe yet.
 
 ## Install
 
-You need a jailbroken Scribe with KOReader, or one that runs `.sh` files from
-the library.
+You need a jailbroken Scribe with KOReader.
 
 1. Connect the Scribe by USB.
-2. Unzip `scribe-test.zip`. Put `scribe-test` in the Kindle's `extensions`
-   folder and `scribe-test.sh` in its `documents` folder. Don't drag the outer
-   folders across: on a Mac, choosing "Replace" would delete what is in them.
+2. Unzip `scribble-board.zip`. Put its `extensions/scribble-board` folder in the
+   Kindle's `extensions` folder, and `documents/scribble-board.sh` in its
+   `documents` folder. Don't drag the outer folders across: on a Mac, choosing
+   "Replace" would delete what is in them.
 3. Eject the Kindle and unplug it.
+
+If the Kindle has a passcode, turn it off. It can keep apps from noticing that the
+Kindle woke up.
 
 ## Start
 
-Hold the Kindle any way up, in portrait or landscape. Then use whichever of these
-works.
+In KOReader's file browser, open the `documents` folder, hold your finger on
+`scribble-board.sh` and choose **Execute shell script**. Then exit KOReader within
+5 minutes. The board opens a few seconds later. It can't run while KOReader is open,
+because KOReader takes touch and the pen for itself.
 
-**From KOReader:** open the `documents` folder in its file browser, hold your
-finger on `scribe-test.sh` and choose **Execute shell script**. Then exit
-KOReader within 5 minutes. The test app opens a few seconds later. It can't run
-while KOReader is open, because KOReader takes touch and the pen for itself.
+**Close** on the board brings the Kindle's own screen back. If the board freezes,
+hold the power button until the Kindle restarts.
 
-**From the library:** tap **Scribe test**. This needs the jailbreak hotfix to be
-active.
+## Sleep
 
-**From KUAL:** choose **Scribe test**. Kindle Modding says KUAL
-[isn't supported](https://kindlemodding.org/jailbreaking/faq/migration.html)
-from firmware 5.19.4.
+The Kindle sleeps after 2 minutes without a touch, or 5 while a note is open. The
+open note is saved first. Press the power button to wake it. It also sleeps on a
+press of the power button.
 
-To remove it, delete `extensions/scribe-test` and `documents/scribe-test.sh`.
+The app leaves the sleeping to the Kindle's own power manager. The Kindle's sleep
+screen stays away because the window manager that shows it is paused.
 
-## What to try
+## Notes
 
-1. Type a few words, including capitals, numbers, Delete and Enter.
-2. Draw slowly, then quickly, with your palm resting on the screen.
-3. Turn the Kindle all four ways while the app is open. The picture, ink, touch
-   and pen should all follow. If touch and
-   pen end up at the opposite corner, tap the spot opposite the **Flip input**
-   button to correct it. In landscape the drawing area is narrower, so wide
-   drawings are cut off until you turn back.
-4. Turn the pen over to try the eraser, if yours has one. Then tap **Clear**.
-5. Tap **Quit**. The Kindle's own screen should come back.
+Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
+so replacing the app keeps them. Each is a `.json` file, and a drawing also has a
+black-and-white `.png` with the same name. To reach them by USB, close the board
+first. While it is open, USB only charges.
 
-The app closes itself after 10 minutes. If it freezes, the launch script stops
-it after 11. If that fails too, hold the power button until the Kindle restarts.
+Each start writes a new `extensions/scribble-board/log.txt`, which never contains
+what notes say.
 
-Each run writes `extensions/scribe-test/log.txt` with the firmware version,
-screen, pen and motion sensor details, a list of the Kindle's input devices, and
-pen timings. It never contains what you type.
+To remove the app, delete `extensions/scribble-board` and
+`documents/scribble-board.sh`. To remove the notes too, delete `scribble-board`.
 
 ## Build
 
@@ -64,10 +63,10 @@ With Rust and `zip` installed:
 ./build.sh
 ```
 
-This writes `dist/scribe-test.zip`. The program is statically linked, so it
+This writes `dist/scribble-board.zip`. The program is statically linked, so it
 doesn't depend on the libraries in a particular Kindle firmware.
 
-Tests run without a Kindle:
+Tests run without a Kindle, and leave pictures of every screen in `target/tmp`:
 
 ```sh
 cargo test --workspace --lib --tests
@@ -75,7 +74,11 @@ cargo test --workspace --lib --tests
 
 ## Layout
 
-- `app/`: the app and its interface
+- `app/`: the app
+  - `src/board.rs`: what the buttons do
+  - `src/notes.rs`: the saved notes
+  - `src/power.rs`: sleeping and waking
+  - `ui/`: the interface
 - `vendor/slint-backend-kindle/`: the Kindle screen, touch and pen code. See its
   [list of changes](vendor/slint-backend-kindle/CHANGES.md).
 - `package/`: the launcher files copied to the Kindle

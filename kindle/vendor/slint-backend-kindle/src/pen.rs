@@ -1,6 +1,6 @@
 //! Pen (EMR digitizer) input, read straight from the kernel's evdev device.
 //!
-//! Added for the Scribe test app; not part of upstream slint-backend-kindle.
+//! Added for Scribble Board; not part of upstream slint-backend-kindle.
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;

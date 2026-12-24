@@ -1,16 +1,15 @@
 #!/bin/sh
-# Starts the test app with the Kindle's own interface paused, and always
+# Starts Scribble Board with the Kindle's own interface paused, and always
 # brings that interface back afterwards.
 #
 # KOReader takes touch and the pen for itself, so the app can't run at the same
 # time. When started from KOReader, this waits for it to close first.
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-APP="$DIR/bin/scribe-test"
+APP="$DIR/bin/scribble-board"
 LOG="$DIR/log.txt"
-LIMIT=660         # Seconds. The app quits by itself after 600.
 KOREADER_WAIT=300 # Seconds to wait for KOReader to close.
-WAIT_PID_FILE=/var/tmp/scribe-test.wait
+WAIT_PID_FILE=/var/tmp/scribble-board.wait
 
 say() {
     echo "$(date '+%H:%M:%S') $*" >>"$LOG"
@@ -42,17 +41,15 @@ wait_for_koreader() {
 restore() {
     trap - EXIT INT TERM HUP
     [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null
-    [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
     killall -CONT volumd awesome 2>/dev/null
     [ -n "$STATUSBAR" ] && start statusbar >/dev/null 2>&1
     lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null
-    lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
     say "Kindle interface restored"
 }
 
 # Started twice: leave the first one alone.
-pidof scribe-test >/dev/null 2>&1 && exit 0
+pidof scribble-board >/dev/null 2>&1 && exit 0
 
 if [ "$1" = "--after-koreader" ]; then
     wait_for_koreader
@@ -86,7 +83,6 @@ fi
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 
-lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 lipc-set-prop com.lab126.pillow disableEnablePillow disable 2>/dev/null
 # On newer firmware the status bar is a separate job that would draw over us.
 STATUSBAR=
@@ -101,22 +97,22 @@ sleep 1
 KINDLE_HELD=$(lipc-get-prop com.lab126.winmgr accelerometer 2>/dev/null)
 export KINDLE_HELD
 say "held: ${KINDLE_HELD:-no answer}"
+if [ -f /var/local/system/userpasswdenabled ]; then
+    say "a passcode is set, which may keep the board from noticing that the Kindle woke up"
+fi
 {
     # Which input devices there are, and what each one can report.
     grep '^[NHB]: \(Name\|Handlers\|ABS\)' /proc/bus/input/devices
     echo "screen turned by the Kindle: $(cat /sys/class/graphics/fb0/rotate)"
 } >>"$LOG" 2>/dev/null
-# volumd is paused so that plugging in USB can't remove the drive mid-test.
+# awesome shows the Kindle's sleep screen, so pausing it also leaves the board up
+# during sleep. volumd is paused so that plugging in USB only charges, and doesn't
+# take the drive with the notes away.
 killall -STOP awesome volumd 2>/dev/null
 
 say "starting the app"
 "$APP" >>"$LOG" 2>&1 &
 APP_PID=$!
-(
-    sleep "$LIMIT"
-    kill -9 "$APP_PID"
-) >/dev/null 2>&1 &
-WATCH_PID=$!
 
 wait "$APP_PID"
 say "exit code: $?"

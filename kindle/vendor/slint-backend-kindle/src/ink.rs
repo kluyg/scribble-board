@@ -3,11 +3,10 @@
 //! Strokes go straight to the screen without a Slint redraw in between. The
 //! layer also remembers them, so a later Slint redraw doesn't wipe them out.
 //!
-//! Positions are in the app's pixels. Ink is stored relative to the corner of
-//! the area, so it stays put in the area when the screen turns, and ink that no
-//! longer fits is hidden rather than lost.
+//! Positions are in the app's pixels. The drawing is a square of fixed size that
+//! the app places somewhere in its window, so turning the screen only moves it.
 //!
-//! Added for the Scribe test app; not part of upstream slint-backend-kindle.
+//! Added for Scribble Board; not part of upstream slint-backend-kindle.
 
 use std::time::{Duration, Instant};
 
@@ -76,62 +75,160 @@ impl UpdatePacer {
     }
 }
 
-const ERASER_RADIUS: f32 = 24.0;
-
-pub(crate) fn pen_radius(pressure: f32) -> f32 {
-    1.5 + 3.0 * pressure
+/// A square black-and-white picture, one bit per pixel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drawing {
+    side: usize,
+    /// Rows from top to bottom, each padded to whole bytes. The leftmost pixel is
+    /// the highest bit, and 1 is ink.
+    bits: Vec<u8>,
 }
 
+impl Drawing {
+    pub fn new(side: usize) -> Self {
+        Self {
+            side,
+            bits: vec![0; side.div_ceil(8) * side],
+        }
+    }
+
+    /// Returns `None` if `bits` isn't the right length for this size.
+    pub fn from_bits(side: usize, bits: Vec<u8>) -> Option<Self> {
+        (bits.len() == side.div_ceil(8) * side).then_some(Self { side, bits })
+    }
+
+    pub fn side(&self) -> usize {
+        self.side
+    }
+
+    pub fn bits(&self) -> &[u8] {
+        &self.bits
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.bits.iter().all(|&byte| byte == 0)
+    }
+
+    /// Panics outside the picture.
+    pub fn is_inked(&self, x: usize, y: usize) -> bool {
+        assert!(x < self.side);
+        self.bits[y * self.side.div_ceil(8) + x / 8] & (0x80 >> (x % 8)) != 0
+    }
+
+    pub fn set(&mut self, x: usize, y: usize, ink: bool) {
+        assert!(x < self.side);
+        let byte = &mut self.bits[y * self.side.div_ceil(8) + x / 8];
+        if ink {
+            *byte |= 0x80 >> (x % 8);
+        } else {
+            *byte &= !(0x80 >> (x % 8));
+        }
+    }
+}
+
+/// What the pen's tip does. The eraser end always erases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PenTool {
+    #[default]
+    Pen,
+    Marker,
+    Eraser,
+}
+
+impl PenTool {
+    fn radius(self, pressure: f32) -> f32 {
+        match self {
+            Self::Pen => 1.5 + 3.0 * pressure,
+            Self::Marker => 8.0 + 8.0 * pressure,
+            Self::Eraser => 24.0,
+        }
+    }
+}
+
+/// How many strokes can be undone.
+const UNDO_STEPS: usize = 20;
+
 pub(crate) struct InkLayer {
-    /// The store is square, to fit the area in portrait and in landscape.
-    side: usize,
-    inked: Vec<bool>,
+    drawing: Drawing,
+    /// Earlier versions of the drawing, latest last.
+    undo: Vec<Drawing>,
+    tool: PenTool,
+    /// Where the drawing is in the app's window, while it is open.
     area: Option<Rect>,
     last: Option<(f32, f32, f32)>,
 }
 
 impl InkLayer {
-    pub(crate) fn new(width: u32, height: u32) -> Self {
-        let side = width.max(height) as usize;
+    pub(crate) fn new() -> Self {
         Self {
-            side,
-            inked: vec![false; side * side],
+            drawing: Drawing::new(0),
+            undo: Vec::new(),
+            tool: PenTool::default(),
             area: None,
             last: None,
         }
+    }
+
+    pub(crate) fn load(&mut self, drawing: Drawing) {
+        self.drawing = drawing;
+        self.undo.clear();
+        self.last = None;
+    }
+
+    pub(crate) fn drawing(&self) -> &Drawing {
+        &self.drawing
+    }
+
+    pub(crate) fn set_tool(&mut self, tool: PenTool) {
+        self.tool = tool;
     }
 
     pub(crate) fn area(&self) -> Option<Rect> {
         self.area
     }
 
-    /// Hide the ink until the next [`set_area`](Self::set_area).
-    pub(crate) fn forget_area(&mut self) {
-        self.area = None;
+    /// Put the drawing's top left corner here, or hide it.
+    pub(crate) fn place(&mut self, corner: Option<(usize, usize)>) {
         self.last = None;
-    }
-
-    pub(crate) fn set_area(&mut self, area: Rect) {
-        let area = Rect {
-            x0: area.x0.min(self.side),
-            y0: area.y0.min(self.side),
-            x1: area.x1.min(self.side),
-            y1: area.y1.min(self.side),
-        };
-        self.area = (area.x0 < area.x1 && area.y0 < area.y1).then_some(area);
+        self.area = corner.filter(|_| self.drawing.side > 0).map(|(x, y)| Rect {
+            x0: x,
+            y0: y,
+            x1: x + self.drawing.side,
+            y1: y + self.drawing.side,
+        });
     }
 
     pub(crate) fn is_inked(&self, x: usize, y: usize) -> bool {
         self.area.is_some_and(|a| {
             (a.x0..a.x1).contains(&x)
                 && (a.y0..a.y1).contains(&y)
-                && self.inked[(y - a.y0) * self.side + x - a.x0]
+                && self.drawing.is_inked(x - a.x0, y - a.y0)
         })
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.inked.fill(false);
+    fn remember(&mut self) {
+        if self.undo.len() == UNDO_STEPS {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.drawing.clone());
+    }
+
+    /// Returns whether there was anything to undo.
+    pub(crate) fn undo(&mut self) -> bool {
         self.last = None;
+        let Some(drawing) = self.undo.pop() else {
+            return false;
+        };
+        self.drawing = drawing;
+        true
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.last = None;
+        if !self.drawing.is_blank() {
+            self.remember();
+            self.drawing = Drawing::new(self.drawing.side);
+        }
     }
 
     pub(crate) fn lift(&mut self) {
@@ -140,12 +237,18 @@ impl InkLayer {
 
     /// Continue the current stroke to this point, or start one. Returns the
     /// part of the screen that changed.
-    pub(crate) fn stroke_to(&mut self, x: f32, y: f32, pressure: f32, erase: bool) -> Option<Rect> {
-        let radius = if erase {
-            ERASER_RADIUS
-        } else {
-            pen_radius(pressure)
-        };
+    pub(crate) fn stroke_to(
+        &mut self,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        eraser_end: bool,
+    ) -> Option<Rect> {
+        if self.last.is_none() {
+            self.remember();
+        }
+        let tool = if eraser_end { PenTool::Eraser } else { self.tool };
+        let radius = tool.radius(pressure);
         let (from_x, from_y, from_radius) = self.last.unwrap_or((x, y, radius));
         self.last = Some((x, y, radius));
 
@@ -157,7 +260,7 @@ impl InkLayer {
                 from_x + (x - from_x) * t,
                 from_y + (y - from_y) * t,
                 from_radius + (radius - from_radius) * t,
-                !erase,
+                tool != PenTool::Eraser,
             );
             changed = match (changed, dot) {
                 (Some(a), Some(b)) => Some(a.union(b)),
@@ -182,7 +285,7 @@ impl InkLayer {
             for px in rect.x0..rect.x1 {
                 let (dx, dy) = (px as f32 - x, py as f32 - y);
                 if dx * dx + dy * dy <= radius * radius {
-                    self.inked[(py - area.y0) * self.side + px - area.x0] = ink;
+                    self.drawing.set(px - area.x0, py - area.y0, ink);
                 }
             }
         }
@@ -195,8 +298,9 @@ mod tests {
     use super::*;
 
     fn layer() -> InkLayer {
-        let mut ink = InkLayer::new(200, 200);
-        ink.set_area(Rect { x0: 50, y0: 50, x1: 150, y1: 150 });
+        let mut ink = InkLayer::new();
+        ink.load(Drawing::new(100));
+        ink.place(Some((50, 50)));
         ink
     }
 
@@ -231,16 +335,54 @@ mod tests {
     }
 
     #[test]
-    fn keeps_ink_that_a_smaller_area_hides() {
+    fn ink_moves_with_the_drawing() {
         let mut ink = layer();
         ink.stroke_to(60.0, 60.0, 0.5, false);
+        ink.place(Some((100, 20)));
+        assert!(ink.is_inked(110, 30) && !ink.is_inked(60, 60));
+        ink.place(None);
+        assert!(!ink.is_inked(110, 30));
+        assert!(ink.drawing().is_inked(10, 10));
+    }
+
+    #[test]
+    fn undoes_strokes_and_clearing_one_at_a_time() {
+        let mut ink = layer();
+        ink.stroke_to(60.0, 60.0, 0.5, false);
+        ink.stroke_to(70.0, 60.0, 0.5, false);
         ink.lift();
-        ink.stroke_to(140.0, 60.0, 0.5, false);
-        // Landscape: the area moves and gets narrower, and the ink moves along.
-        ink.set_area(Rect { x0: 100, y0: 20, x1: 150, y1: 120 });
-        assert!(ink.is_inked(110, 30) && !ink.is_inked(60, 60) && !ink.is_inked(190, 30));
-        ink.set_area(Rect { x0: 50, y0: 50, x1: 150, y1: 150 });
-        assert!(ink.is_inked(60, 60) && ink.is_inked(140, 60));
+        ink.stroke_to(100.0, 100.0, 0.5, false);
+        ink.lift();
+        ink.clear();
+        assert!(ink.drawing().is_blank());
+        assert!(ink.undo());
+        assert!(ink.is_inked(60, 60) && ink.is_inked(100, 100));
+        assert!(ink.undo());
+        assert!(ink.is_inked(70, 60) && !ink.is_inked(100, 100));
+        assert!(ink.undo());
+        assert!(ink.drawing().is_blank());
+        assert!(!ink.undo());
+    }
+
+    #[test]
+    fn tools_differ_in_width_and_the_eraser_tool_erases() {
+        let mut ink = layer();
+        ink.stroke_to(100.0, 100.0, 0.0, false);
+        ink.lift();
+        assert!(!ink.is_inked(106, 100));
+        ink.set_tool(PenTool::Marker);
+        ink.stroke_to(100.0, 100.0, 0.0, false);
+        ink.lift();
+        assert!(ink.is_inked(106, 100));
+        ink.set_tool(PenTool::Eraser);
+        ink.stroke_to(100.0, 100.0, 0.0, false);
+        assert!(ink.drawing().is_blank());
+    }
+
+    #[test]
+    fn checks_the_length_of_stored_bits() {
+        assert!(Drawing::from_bits(10, vec![0; 20]).is_some());
+        assert!(Drawing::from_bits(10, vec![0; 19]).is_none());
     }
 
     #[test]

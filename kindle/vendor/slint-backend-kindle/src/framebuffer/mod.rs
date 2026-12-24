@@ -4,9 +4,6 @@ use crate::ink::Rect;
 use std::cell::Cell;
 use std::ops::Range;
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 use ffi::{
     EPDC_FLAG_FORCE_MONOCHROME, MXCFB_SET_UPDATE_FLAGS_MTK, UPDATE_FLAGS_FAST_MODE_OFF,
@@ -61,8 +58,6 @@ pub(crate) struct Framebuffer {
     update_variant: Cell<Option<UpdateVariant>>,
     /// Number of the last update sent.
     marker: Cell<u32>,
-    /// Whether a thread is already timing the screen.
-    timing: Arc<AtomicBool>,
 }
 
 // SAFETY: The mmap is process-wide and we only access it from the event loop thread.
@@ -160,7 +155,6 @@ impl Framebuffer {
             stride,
             update_variant: Cell::new(None),
             marker: Cell::new(0),
-            timing: Arc::default(),
         })
     }
 
@@ -345,38 +339,6 @@ impl Framebuffer {
                 &mut marker as *mut _,
             );
         }
-    }
-
-    /// Log how long the screen takes to catch up with the ink sent so far. The
-    /// wait happens on its own thread, so it doesn't hold up drawing.
-    pub(crate) fn log_time_until_shown(&self) {
-        let Ok(file) = self.file.try_clone() else {
-            return;
-        };
-        if self.timing.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let timing = self.timing.clone();
-        let mut marker = UpdateMarkerData {
-            update_marker: self.marker.get(),
-            collision_test: 0,
-        };
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            // SAFETY: `marker` matches the kernel's struct and outlives the call.
-            let result = unsafe {
-                libc::ioctl(
-                    file.as_raw_fd(),
-                    MXCFB_WAIT_FOR_UPDATE_COMPLETE as _,
-                    &mut marker as *mut _,
-                )
-            };
-            log::info!(
-                "pen: screen caught up {} ms after the pen lifted (result {result})",
-                start.elapsed().as_millis()
-            );
-            timing.store(false, Ordering::Relaxed);
-        });
     }
 
     /// Fastest black-and-white refresh, for pen ink.

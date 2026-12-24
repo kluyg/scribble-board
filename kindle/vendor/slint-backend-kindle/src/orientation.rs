@@ -6,7 +6,7 @@
 //! and only turns after that are left to us. A log from a Scribe held upside
 //! down confirmed this: the picture was upright without any turn by the app.
 //!
-//! Added for the Scribe test app; not part of upstream slint-backend-kindle.
+//! Added for Scribble Board; not part of upstream slint-backend-kindle.
 
 use std::time::Duration;
 
@@ -116,14 +116,12 @@ impl Orientation {
         std::mem::replace(&mut self.now, held) != held
     }
 
-    /// `app` is the rotation the app asked for. `flip_input` turns touch and pen
-    /// by hand, in case the launch orientation was wrong.
-    pub(crate) fn turns(&self, app: u32, flip_input: bool) -> Turns {
-        let flip = if flip_input { 180 } else { 0 };
+    /// `app` is the rotation the app asked for.
+    pub(crate) fn turns(&self, app: u32) -> Turns {
         let since_launch = self.now.degrees() + 360 - self.screen.degrees();
         Turns {
             picture: (app + since_launch) % 360,
-            input: (app + self.now.degrees() + flip) % 360,
+            input: (app + self.now.degrees()) % 360,
         }
     }
 }
@@ -280,18 +278,18 @@ mod tests {
     #[test]
     fn opened_in_portrait_only_input_is_turned() {
         let up = Orientation::new(Held::Up);
-        assert_eq!(up.turns(0, false), Turns { picture: 0, input: 0 });
+        assert_eq!(up.turns(0), Turns { picture: 0, input: 0 });
         let down = Orientation::new(Held::Down);
-        assert_eq!(down.turns(0, false), Turns { picture: 0, input: 180 });
+        assert_eq!(down.turns(0), Turns { picture: 0, input: 180 });
     }
 
     #[test]
     fn opened_sideways_starts_in_landscape() {
         let left = Orientation::new(Held::CounterClockwise);
-        assert_eq!(left.turns(0, false), Turns { picture: 90, input: 90 });
+        assert_eq!(left.turns(0), Turns { picture: 90, input: 90 });
         // The home screen was already upside down, so a quarter turn is left.
         let right = Orientation::new(Held::Clockwise);
-        assert_eq!(right.turns(0, false), Turns { picture: 90, input: 270 });
+        assert_eq!(right.turns(0), Turns { picture: 90, input: 270 });
     }
 
     #[test]
@@ -302,7 +300,7 @@ mod tests {
             for held in ALL {
                 let changed = orientation.now != held;
                 assert_eq!(orientation.turn_to(held), changed);
-                let turns = orientation.turns(0, false);
+                let turns = orientation.turns(0);
                 assert_eq!(turns.input, held.degrees());
                 assert_eq!((turns.picture + screen) % 360, turns.input);
             }
@@ -323,12 +321,6 @@ mod tests {
             let (x, y) = view.to_panel(width as usize - 1, height as usize - 1);
             assert!(x < 1860 && y < 2480);
         }
-    }
-
-    #[test]
-    fn flipping_by_hand_leaves_the_picture_alone() {
-        let down = Orientation::new(Held::Down);
-        assert_eq!(down.turns(0, true), Turns { picture: 0, input: 0 });
     }
 
     #[test]

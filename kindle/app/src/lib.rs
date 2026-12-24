@@ -1,4 +1,8 @@
-//! The parts of the test app that don't depend on Kindle hardware.
+//! The parts of Scribble Board that also run without a Kindle.
+
+pub mod board;
+pub mod notes;
+pub mod power;
 
 use slint::ComponentHandle;
 use slint::platform::WindowEvent;
@@ -19,4 +23,34 @@ pub fn connect_keyboard(app: &AppWindow) {
             }
         }
     });
+}
+
+#[doc(hidden)]
+pub mod testing {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// An empty directory, removed again at the end of the test.
+    pub struct TempDir(pub PathBuf);
+
+    impl TempDir {
+        #[allow(clippy::new_without_default)]
+        pub fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let name = format!(
+                "scribble-board-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            );
+            let dir = std::env::temp_dir().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 }

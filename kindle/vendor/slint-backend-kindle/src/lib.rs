@@ -26,6 +26,8 @@ mod power;
 mod touch;
 mod wakeup;
 
+pub use ink::{Drawing, PenTool};
+use ink::InkLayer;
 use platform::KindlePlatform;
 use slint::platform::WindowAdapter;
 use slint::platform::software_renderer::MinimalSoftwareWindow;
@@ -34,15 +36,34 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// Requests from the app to the pen layer, picked up by the event loop.
-#[derive(Default)]
+/// Shared between the app and the event loop. The event loop never holds `ink`
+/// borrowed while it calls into the app.
 pub(crate) struct PenControl {
-    pub(crate) area: Cell<Option<(f32, f32, f32, f32)>>,
-    pub(crate) clear: Cell<bool>,
-    pub(crate) flip_input: Cell<bool>,
+    pub(crate) ink: RefCell<InkLayer>,
+    /// The ink changed other than by drawing, so all of it has to be shown again.
+    pub(crate) ink_changed: Cell<bool>,
+    /// Redraw everything, with a refresh that leaves no ghosts.
+    pub(crate) full_refresh: Cell<bool>,
+    pub(crate) asleep: Cell<bool>,
+    pub(crate) last_input: Cell<Instant>,
     pub(crate) on_stroke: RefCell<Option<Box<dyn FnMut(StrokeInfo)>>>,
+    pub(crate) on_input_asleep: RefCell<Option<Box<dyn FnMut()>>>,
+}
+
+impl PenControl {
+    fn new() -> Self {
+        Self {
+            ink: RefCell::new(InkLayer::new()),
+            ink_changed: Cell::new(false),
+            full_refresh: Cell::new(false),
+            asleep: Cell::new(false),
+            last_input: Cell::new(Instant::now()),
+            on_stroke: RefCell::new(None),
+            on_input_asleep: RefCell::new(None),
+        }
+    }
 }
 
 /// What was measured during one pen stroke.
@@ -133,23 +154,68 @@ impl<State> KindleBackend<State> {
         self.rotation.store(degrees % 360, Ordering::Relaxed);
     }
 
-    /// Where the pen draws, in window pixels. Elsewhere it acts like a finger.
-    /// Set it again whenever the layout changes, such as after a turn.
-    pub fn set_ink_area(&self, x: f32, y: f32, width: f32, height: f32) {
-        self.pen.area.set(Some((x, y, width, height)));
+    /// Open a drawing for the pen. It stays hidden until it is placed.
+    pub fn load_drawing(&self, drawing: Drawing) {
+        let mut ink = self.pen.ink.borrow_mut();
+        ink.place(None);
+        ink.load(drawing);
+    }
+
+    /// The open drawing as it is now.
+    pub fn drawing(&self) -> Drawing {
+        self.pen.ink.borrow().drawing().clone()
+    }
+
+    /// Where the open drawing's top left corner is, in window pixels, or `None`
+    /// to hide it. The pen draws there, and elsewhere it acts like a finger. Set
+    /// it again whenever the layout changes, such as after a turn.
+    pub fn place_drawing(&self, corner: Option<(f32, f32)>) {
+        let corner = corner.map(|(x, y)| (x.max(0.0) as usize, y.max(0.0) as usize));
+        self.pen.ink.borrow_mut().place(corner);
         self.window.request_redraw();
     }
 
-    /// Remove all ink.
+    pub fn set_pen_tool(&self, tool: PenTool) {
+        self.pen.ink.borrow_mut().set_tool(tool);
+    }
+
+    /// Take back the last stroke or clearing.
+    pub fn undo_ink(&self) {
+        if self.pen.ink.borrow_mut().undo() {
+            self.pen.ink_changed.set(true);
+            self.window.request_redraw();
+        }
+    }
+
+    /// Remove all ink. This can be undone.
     pub fn clear_ink(&self) {
-        self.pen.clear.set(true);
+        self.pen.ink.borrow_mut().clear();
+        self.pen.ink_changed.set(true);
         self.window.request_redraw();
     }
 
-    /// Turn touch and pen positions by 180 degrees, in case the Kindle reported
-    /// the wrong way up when the app started.
-    pub fn set_input_flipped(&self, flipped: bool) {
-        self.pen.flip_input.set(flipped);
+    /// Draw everything again, with a flash that removes traces of older pictures.
+    pub fn refresh_screen(&self) {
+        self.pen.full_refresh.set(true);
+        self.window.request_redraw();
+    }
+
+    /// While asleep, touch and pen do nothing except call
+    /// [`on_input_asleep`](Self::on_input_asleep), and the motion sensor is left
+    /// alone. Suspending the Kindle itself is up to the app.
+    pub fn set_asleep(&self, asleep: bool) {
+        self.pen.asleep.set(asleep);
+        self.pen.last_input.set(Instant::now());
+    }
+
+    /// Run `callback` when the screen is touched while asleep.
+    pub fn on_input_asleep<F: FnMut() + 'static>(&self, callback: F) {
+        *self.pen.on_input_asleep.borrow_mut() = Some(Box::new(callback));
+    }
+
+    /// Time since the screen was last touched by a finger or the pen.
+    pub fn idle_time(&self) -> Duration {
+        self.pen.last_input.get().elapsed()
     }
 
     /// Run `callback` each time the pen is lifted after drawing.
@@ -247,7 +313,7 @@ pub fn install(font_data: &[u8]) -> Result<KindleBackend, slint::PlatformError> 
     let on_wake: OnWakeCallback = Rc::new(RefCell::new(None));
     let black_and_white = Arc::new(AtomicBool::new(false));
     let rotation = Arc::new(AtomicU32::new(0));
-    let pen = Rc::new(PenControl::default());
+    let pen = Rc::new(PenControl::new());
     let platform = KindlePlatform::new(
         wake_schedule.clone(),
         on_wake.clone(),
