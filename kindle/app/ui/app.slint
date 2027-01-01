@@ -138,6 +138,8 @@ component ProblemBar inherits Rectangle {
     in property <length> unit;
     // For a narrow place: the hint goes below the text instead of next to it.
     in property <bool> narrow;
+    // Touch does nothing then.
+    in property <bool> resting;
     callback dismiss();
 
     background: black;
@@ -156,7 +158,9 @@ component ProblemBar inherits Rectangle {
     hint := Text {
         x: root.narrow ? message.x : parent.width - self.width - message.x;
         y: root.narrow ? parent.height - self.height - 8 * root.unit : (parent.height - self.height) / 2;
-        text: "Tap to dismiss";
+        width: root.narrow ? parent.width - 2 * message.x : self.preferred-width;
+        wrap: root.narrow ? word-wrap : no-wrap;
+        text: root.resting ? "Press the power button to go on" : "Tap to dismiss";
         font-size: (root.narrow ? 16 : 20) * root.unit;
         font-weight: 700;
         color: white;
@@ -170,6 +174,7 @@ component TypingScreen inherits Rectangle {
     in property <bool> wide;
     in-out property <string> draft;
     in-out property <string> problem;
+    in property <bool> resting;
     callback key(string);
     callback finish();
     callback delete();
@@ -276,6 +281,7 @@ component TypingScreen inherits Rectangle {
         y: paper.y + paper.height + 12 * root.unit;
         width: paper.width;
         height: 64 * root.unit;
+        resting: root.resting;
         problem: root.problem;
         dismiss => { root.problem = ""; }
     }
@@ -822,6 +828,7 @@ export component AppWindow inherits Window {
         wide: root.wide;
         draft <=> root.draft;
         problem <=> root.problem;
+        resting: root.clock-resting || root.asleep;
         key(text) => { root.key(text); }
         finish => { root.finish(); }
         delete => { root.confirm = Confirm.delete-note; }
@@ -859,6 +866,7 @@ export component AppWindow inherits Window {
         // In the gap before Done, as ink would cover it on the canvas.
         if root.problem != "": ProblemBar {
             narrow: true;
+            resting: root.clock-resting || root.asleep;
             unit: root.unit;
             x: root.margin + mod(6, parent.panel-columns) * (parent.button-width + root.gap);
             y: root.margin + floor(6 / parent.panel-columns) * (parent.button-height + root.gap);
@@ -885,6 +893,7 @@ export component AppWindow inherits Window {
         y: root.big-y;
         width: root.big-width;
         height: 64 * root.unit;
+        resting: root.clock-resting;
         problem: root.problem;
         dismiss => { root.problem = ""; }
     }

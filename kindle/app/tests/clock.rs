@@ -174,6 +174,31 @@ fn keeps_time() {
     clock.power_button(false);
     assert!(clock.is_resting());
 
+    // Also when it is pressed just before a new minute, which must not cut short the
+    // wait before suspending: the first press after that has to wake it.
+    kindle.pass(Duration::from_secs(3));
+    clock.power_button(true);
+    assert!(!clock.is_resting());
+    while machine.time.get().duration_since(UNIX_EPOCH).unwrap().as_millis() % 60_000 < 59_800 {
+        machine.touched.set(machine.awake.get());
+        kindle.pass(Duration::from_millis(10));
+    }
+    machine.suspend.take();
+    clock.power_button(true);
+    let pressed = machine.awake.get();
+    while machine.suspend.get().is_none() {
+        kindle.pass(Duration::from_millis(10));
+    }
+    assert!(machine.awake.get() - pressed >= Duration::from_secs(2));
+    machine.suspend.take();
+    kindle.pass_suspended(Duration::from_secs(5));
+    clock.resumed(true);
+    clock.power_button(true);
+    assert!(!clock.is_resting());
+    kindle.pass(Duration::from_secs(3));
+    clock.power_button(true);
+    assert!(clock.is_resting());
+
     // Without hearing the button, waking up early has to do.
     machine.hears.set(false);
     kindle.run(minutes(2), Sleep::Sound);

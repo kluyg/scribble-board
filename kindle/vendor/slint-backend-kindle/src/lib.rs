@@ -212,8 +212,9 @@ impl<State> KindleBackend<State> {
     }
 
     /// While asleep, touch and pen do nothing except call
-    /// [`on_input_asleep`](Self::on_input_asleep), and the motion sensor is left
-    /// alone. Suspending the Kindle itself is up to the app.
+    /// [`on_input_asleep`](Self::on_input_asleep). The motion sensor isn't looked at
+    /// regularly, but a turn still shows once the sensor or anything else wakes the
+    /// event loop. Suspending the Kindle itself is up to the app.
     pub fn set_asleep(&self, asleep: bool) {
         self.pen.asleep.set(asleep);
         self.pen.last_input.set(Instant::now());

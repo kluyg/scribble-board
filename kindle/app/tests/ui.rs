@@ -501,6 +501,10 @@ fn using_the_board() {
     std::fs::rename(&dir.0, &hidden).unwrap();
     press();
     assert_eq!((app.get_screen(), app.get_draft().as_str()), (Screen::Typing, "W"));
+    draw(&window, UPRIGHT, "problem-resting.png");
+    app.set_screen(Screen::Drawing);
+    draw(&window, UPRIGHT, "problem-resting-drawing.png");
+    app.set_screen(Screen::Typing);
     std::fs::rename(&hidden, &dir.0).unwrap();
     press();
     press();

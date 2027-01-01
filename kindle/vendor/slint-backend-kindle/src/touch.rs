@@ -86,7 +86,7 @@ impl TouchInput {
             )
         })?;
         let c_path = std::ffi::CString::new(path).unwrap();
-        let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+        let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -153,7 +153,7 @@ impl TouchInput {
         for n in 0..10 {
             let path = format!("/dev/input/event{n}");
             let c_path = std::ffi::CString::new(path.as_str()).unwrap();
-            let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+            let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
             if fd < 0 {
                 continue;
             }
@@ -184,6 +184,10 @@ impl TouchInput {
     /// Read any waiting touch events and forward them to the window as pointer events.
     pub(crate) fn poll(&mut self, window: &MinimalSoftwareWindow, view: View, pen_near: bool) {
         self.view = view;
+        if pen_near && self.pressed {
+            // Also if the finger lifts next without moving first.
+            self.ignore(window);
+        }
         while let Some(event) = self.read_event() {
             match (event.kind, event.code) {
                 (EVENT_ABSOLUTE_AXIS, TOUCH_SLOT) => {
@@ -245,6 +249,16 @@ impl TouchInput {
         });
     }
 
+    /// Do nothing with the current contact until it ends.
+    fn ignore(&mut self, window: &MinimalSoftwareWindow) {
+        self.ignored = true;
+        if self.pressed {
+            // Leave the window first, so that letting go isn't a click.
+            self.pressed = false;
+            let _ = window.dispatch_event_with_result(WindowEvent::PointerExited);
+        }
+    }
+
     /// Whether the slot the driver is currently describing is the one we follow.
     fn is_tracked_slot(&self) -> bool {
         self.tracked_slot == Some(self.active_slot)
@@ -257,12 +271,7 @@ impl TouchInput {
             return;
         }
         if pen_near && !self.ignored {
-            self.ignored = true;
-            if self.pressed {
-                // Leave the window first, so that letting go isn't a click.
-                self.pressed = false;
-                let _ = window.dispatch_event_with_result(WindowEvent::PointerExited);
-            }
+            self.ignore(window);
         }
         if self.ignored {
             return;
@@ -291,5 +300,95 @@ impl Drop for TouchInput {
         // Release the exclusive grab before closing
         unsafe { libc::ioctl(self.file_descriptor, EVIOCGRAB as _, 0 as libc::c_int) };
         unsafe { libc::close(self.file_descriptor) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::ComponentHandle;
+    use slint::platform::software_renderer::RepaintBufferType;
+    use slint::platform::{Platform, PlatformError, WindowAdapter};
+    use std::rc::Rc;
+
+    slint::slint! {
+        export component Button inherits Window {
+            out property <int> clicks;
+            TouchArea { clicked => { root.clicks += 1; } }
+        }
+    }
+
+    struct TestPlatform(Rc<MinimalSoftwareWindow>);
+
+    impl Platform for TestPlatform {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn a_still_finger_is_let_go_when_the_pen_comes_near() {
+        let mut ends = [0; 2];
+        // SAFETY: `ends` has room for both.
+        unsafe {
+            assert_eq!(libc::pipe(ends.as_mut_ptr()), 0);
+            libc::fcntl(ends[0], libc::F_SETFL, libc::O_NONBLOCK);
+        }
+        let send = |kind, code, value| {
+            let event = TouchInputEvent {
+                timestamp_seconds: 0,
+                timestamp_microseconds: 0,
+                kind,
+                code,
+                value,
+            };
+            let size = std::mem::size_of::<TouchInputEvent>();
+            // SAFETY: `event` is plain data of exactly `size` bytes.
+            let sent = unsafe { libc::write(ends[1], (&event as *const TouchInputEvent).cast(), size) };
+            assert_eq!(sent, size as isize);
+        };
+        let view = View { width: 100, height: 100, rotation: 0 };
+        let mut touch = TouchInput {
+            file_descriptor: ends[0],
+            active_slot: 0,
+            tracked_slot: None,
+            x: 0.0,
+            y: 0.0,
+            pressed: false,
+            ignored: false,
+            view,
+            max_x: 100.0,
+            max_y: 100.0,
+        };
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        // No other test in this crate needs a platform.
+        slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).unwrap();
+        let button = Button::new().unwrap();
+        button.show().unwrap();
+        window.set_size(slint::PhysicalSize::new(100, 100));
+        send(EVENT_ABSOLUTE_AXIS, TOUCH_TRACKING_ID, 1);
+        send(EVENT_SYNC, SYNC_REPORT, 0);
+        touch.poll(&window, view, false);
+        assert!(touch.pressed);
+        // Nothing new from the finger, so the pen alone has to end the press. Otherwise
+        // lifting the finger would be a click.
+        touch.poll(&window, view, true);
+        assert!(!touch.pressed && touch.ignored);
+        // The same contact doesn't start again once the pen is gone.
+        send(EVENT_SYNC, SYNC_REPORT, 0);
+        touch.poll(&window, view, false);
+        assert!(!touch.pressed);
+        send(EVENT_ABSOLUTE_AXIS, TOUCH_TRACKING_ID, -1);
+        send(EVENT_SYNC, SYNC_REPORT, 0);
+        touch.poll(&window, view, false);
+        assert_eq!(button.get_clicks(), 0);
+        send(EVENT_ABSOLUTE_AXIS, TOUCH_TRACKING_ID, 2);
+        send(EVENT_SYNC, SYNC_REPORT, 0);
+        touch.poll(&window, view, false);
+        send(EVENT_ABSOLUTE_AXIS, TOUCH_TRACKING_ID, -1);
+        touch.poll(&window, view, false);
+        assert_eq!(button.get_clicks(), 1, "the next finger counts again");
+        // SAFETY: this end isn't used any more. `touch` closes the other one.
+        unsafe { libc::close(ends[1]) };
     }
 }
