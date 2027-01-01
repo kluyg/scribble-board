@@ -88,16 +88,20 @@ The clock shows the Kindle's own time, so set the time and the time zone there.
 
 ## Weather
 
-**Before you turn it on, block system updates.** Once a Kindle is online, it can update
-itself, and an update can remove the jailbreak. See
-[Disabling OTA Updates](https://kindlemodding.org/jailbreaking/post-jailbreak/disable-ota.html).
-The app warns if it finds the update programs `/usr/bin/otaupd` or `/usr/bin/otav3`,
-which the usual ways to block updates rename. It can't tell about other ways.
+**Keep Wi-Fi off until you know that system updates are blocked.** Once a Kindle is
+online, even briefly, it can update itself, and an update can remove the jailbreak.
 
-1. Connect the Kindle to your Wi-Fi once, in its own settings. The app uses the networks
-   that are saved there.
-2. In the app, open Settings and tap **Choose a town**.
-3. Type a name or a postal code, tap **Search**, and pick the town from the list.
+1. With Wi-Fi off, open Settings in the app and tap **Choose a town**. This doesn't go
+   online yet. If it warns about system updates, stop here and
+   [block them](https://kindlemodding.org/jailbreaking/post-jailbreak/disable-ota.html)
+   first.
+2. Without a warning, tap **Back**, close the app and connect the Kindle to your Wi-Fi
+   once, in its own settings. The app uses the networks that are saved there.
+3. Open **Choose a town** again, type a name or a postal code, tap **Search**, and pick
+   the town from the list. Searching is the first time that the app goes online.
+
+The warning means that the update programs `/usr/bin/otaupd` or `/usr/bin/otav3` are in
+place, which the usual ways to block updates rename. The app can't tell about other ways.
 
 The forecast is from [Open-Meteo](https://open-meteo.com) (CC BY 4.0), which is free for
 non-commercial use and needs no account. It gets the town's position, to within about a
