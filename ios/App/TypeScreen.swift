@@ -35,7 +35,6 @@ struct TypeScreen: View {
         }
         .padding(.horizontal, 16)
         .page()
-        .toolbar { HideKeyboard(isWriting: $isWriting) }
         .onAppear { isWriting = version == nil }
     }
 

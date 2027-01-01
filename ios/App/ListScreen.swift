@@ -19,7 +19,10 @@ struct ListScreen: View {
                 HStack {
                     Back()
                     Spacer()
-                    if let id {
+                    if isAdding {
+                        // The keyboard covers the buttons at the bottom.
+                        Button("Done") { isAdding = false }.fontWeight(.semibold).frame(minWidth: 44, minHeight: 44)
+                    } else if let id {
                         Menu { NoteMenu(id: id) { dismiss() } } label: {
                             Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44)
                         }
@@ -67,7 +70,6 @@ struct ListScreen: View {
             }
         }
         .page()
-        .toolbar { HideKeyboard(isWriting: $isAdding) }
         .onAppear { if id == nil { isAdding = true } }
         .onChange(of: id.map { model.board[$0] == nil }) { _, isGone in
             // Deleted on the board or another phone.

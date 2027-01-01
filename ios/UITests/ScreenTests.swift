@@ -41,7 +41,7 @@ final class ScreenTests: XCTestCase {
         field.typeText("Strawberries\n")
         see(text("2 changes waiting"))
         picture("list-adding")
-        app.buttons["Hide keyboard"].tap()
+        app.buttons["Done"].tap()
         app.buttons["Clear checked"].tap()
         see(text("4 left to get"))
         XCTAssertFalse(app.buttons["Eggs"].exists)
