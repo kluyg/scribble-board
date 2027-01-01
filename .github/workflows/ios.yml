@@ -43,6 +43,7 @@ jobs:
           xcodebuild test -project ios/ScribbleBoard.xcodeproj -scheme ScribbleBoard \
             -destination "platform=iOS Simulator,name=iPhone 17" -derivedDataPath "$RUNNER_TEMP/build" \
             -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             | grep -E "error:|warning: [^M]|Test (Case|Suite)|failed|BUILD|TEST|ScreenTests.swift"
       - name: Take out the pictures
         if: always()

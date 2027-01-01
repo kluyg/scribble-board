@@ -21,7 +21,7 @@ struct ScribbleBoardApp: App {
             .preferredColorScheme(.light)
             .onOpenURL { model.open($0) }
             .confirmationDialog(
-                "Connect to this board?", isPresented: .constant(model.offered != nil), titleVisibility: .visible,
+                "Connect to this board?", isPresented: isShown(\.offered), titleVisibility: .visible,
                 presenting: model.offered
             ) { pairing in
                 Button("Connect") { model.connect(pairing) }
@@ -29,7 +29,7 @@ struct ScribbleBoardApp: App {
             } message: { pairing in
                 Text("Its notes come through \(pairing.relay.host ?? ""). Only connect to a board that you know.")
             }
-            .alert("That didn't work", isPresented: .constant(model.problem != nil)) {
+            .alert("That didn't work", isPresented: isShown(\.problem)) {
                 Button("OK") { model.problem = nil }
             } message: {
                 Text(model.problem ?? "")
@@ -49,5 +49,9 @@ struct ScribbleBoardApp: App {
                 }
             }
         }
+    }
+
+    private func isShown<T>(_ path: ReferenceWritableKeyPath<Model, T?>) -> Binding<Bool> {
+        Binding { model[keyPath: path] != nil } set: { if !$0 { model[keyPath: path] = nil } }
     }
 }
