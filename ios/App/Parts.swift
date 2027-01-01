@@ -58,6 +58,19 @@ struct Back: View {
     }
 }
 
+/// Above the keyboard, which would cover the buttons at the bottom for good otherwise.
+struct HideKeyboard: ToolbarContent {
+    var isWriting: FocusState<Bool>.Binding
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button { isWriting.wrappedValue = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
+                .accessibilityLabel("Hide keyboard")
+        }
+    }
+}
+
 /// What can be done with any note that exists already.
 struct NoteMenu: View {
     var id: String

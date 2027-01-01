@@ -41,7 +41,7 @@ final class ScreenTests: XCTestCase {
         field.typeText("Strawberries\n")
         see(text("2 changes waiting"))
         picture("list-adding")
-        app.swipeDown()
+        app.buttons["Hide keyboard"].tap()
         app.buttons["Clear checked"].tap()
         see(text("4 left to get"))
         XCTAssertFalse(app.buttons["Eggs"].exists)
@@ -129,7 +129,7 @@ final class ScreenTests: XCTestCase {
         picture("scan")
 
         // The camera app opens the code as a link.
-        let key = String(repeating: "A", count: 43)
+        let key = "B" + String(repeating: "A", count: 42)
         app.open(URL(string: "scribbleboard://join?relay=https%3A%2F%2Frelay.invalid&key=\(key)")!)
         see(text("Connect to this board?"))
         app.buttons["Connect"].tap()
