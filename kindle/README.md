@@ -117,6 +117,25 @@ Tests run without a Kindle, and leave pictures of every screen in `target/tmp`:
 cargo test --workspace --lib --tests
 ```
 
+## Adding an app
+
+The Scribe has one slow processor core and a battery that should last for weeks, so an
+app on the home screen has to be light:
+
+- **Never hold up the pen.** Input, drawing and the apps share one thread. Anything that
+  can wait, such as the network, goes on a thread of its own, which hands over its result
+  with `upgrade_in_event_loop`, as the power `Listener` in `src/main.rs` does.
+- **Update rarely.** While resting, the Kindle only wakes for a moment each minute to
+  draw the time. Use one of those wake-ups instead of adding more, and use Wi-Fi a few
+  times a day, not every minute. Weather, for example, is fine when it is hours old.
+- **Show what is known.** Draw the last result at once, with its time, and replace it
+  when a new one arrives.
+- **Only work on a change.** Keep pictures in the size they are shown in, within a fixed
+  amount of memory, as `Thumbnails` in `src/board.rs` does. No animations.
+
+`log.txt` says how long the first picture and each turn took, and every hour how the
+battery is doing. Compare them before and after adding an app.
+
 ## Layout
 
 - `app/`: the app

@@ -394,6 +394,13 @@ fn using_the_board() {
     finger.tool(7);
     turn(WIDTH, HEIGHT);
     assert_eq!(panel.corner.get(), None);
+    // A turn makes the cards again, but only once, although several sizes change.
+    let cards = app.get_cards();
+    app.invoke_layout_changed();
+    assert!(app.get_cards() == cards);
+    turn(HEIGHT, WIDTH);
+    assert!(app.get_cards() != cards);
+    turn(WIDTH, HEIGHT);
     assert_eq!(texts(), ["(drawing)", "Hi \n12"]);
 
     // Check it off: it moves behind the others, and back.
