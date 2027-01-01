@@ -5,7 +5,7 @@
 //! note that was opened last.
 
 use std::fs::{self, File};
-use std::io::{self, BufReader, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -72,6 +72,8 @@ pub struct Store {
     last_opened: Option<String>,
     /// Files that are there but couldn't be read. They are left alone.
     pub unreadable: usize,
+    unreadable_ids: Vec<String>,
+    changes: u64,
 }
 
 impl Store {
@@ -83,6 +85,8 @@ impl Store {
             // Without it the newest note is shown, so it is no problem if it's gone.
             last_opened: fs::read_to_string(dir.join(LAST_OPENED)).ok(),
             unreadable: 0,
+            unreadable_ids: Vec::new(),
+            changes: 0,
         };
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
@@ -96,6 +100,8 @@ impl Store {
                 Err(error) => {
                     log::error!("notes: can't read {}: {error}", path.display());
                     store.unreadable += 1;
+                    let id = path.file_stem().unwrap_or_default().to_string_lossy();
+                    store.unreadable_ids.push(id.into_owned());
                 }
             }
         }
@@ -120,12 +126,50 @@ impl Store {
             .or(self.notes.first())
     }
 
+    /// Goes up with every change, also of which note was opened last.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Whether there is a file for this note that couldn't be read, so that it isn't gone.
+    pub fn is_unreadable(&self, id: &str) -> bool {
+        self.unreadable_ids.iter().any(|other| other == id)
+    }
+
+    /// The file with the picture of a handwritten note.
+    pub fn picture(&self, id: &str) -> io::Result<Vec<u8>> {
+        fs::read(self.file(id, "png"))
+    }
+
+    /// Take over a note as it was written elsewhere. `picture` is needed for a handwritten
+    /// one, unless the one that is here stays.
+    pub fn put(&mut self, note: Note, picture: Option<&[u8]>) -> io::Result<()> {
+        // It becomes a file name.
+        if !is_id(&note.id) {
+            return Err(invalid("not an id"));
+        }
+        if let Some(picture) = picture {
+            read_drawing(picture)?;
+            write_file(&self.file(&note.id, "png"), picture)?;
+        } else if note.content == Content::Drawn && !self.file(&note.id, "png").exists() {
+            return Err(invalid("without its picture"));
+        }
+        self.write(&note)?;
+        self.notes.retain(|other| other.id != note.id);
+        self.unreadable_ids.retain(|other| *other != note.id);
+        self.notes.push(note);
+        self.changes += 1;
+        self.sort();
+        Ok(())
+    }
+
     /// Counts even if it can't be saved, until the app is closed.
     pub fn set_last_opened(&mut self, id: &str) -> io::Result<()> {
         if self.last_opened.as_deref() == Some(id) {
             return Ok(());
         }
         self.last_opened = Some(id.to_owned());
+        self.changes += 1;
         write_file(&self.dir.join(LAST_OPENED), id.as_bytes())
     }
 
@@ -158,6 +202,7 @@ impl Store {
             return Err(error);
         }
         self.notes.push(note);
+        self.changes += 1;
         self.sort();
         Ok(id)
     }
@@ -200,6 +245,7 @@ impl Store {
             }
         }
         self.notes.retain(|note| note.id != id);
+        self.changes += 1;
         Ok(())
     }
 
@@ -214,6 +260,7 @@ impl Store {
         edit(&mut note);
         self.write(&note)?;
         self.notes[index] = note;
+        self.changes += 1;
         self.sort();
         Ok(())
     }
@@ -286,8 +333,17 @@ fn encode(drawing: &Drawing) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// What the protocol allows as the id of a note.
+pub fn is_id(id: &str) -> bool {
+    (1..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 fn decode(path: &Path) -> io::Result<Drawing> {
-    let mut decoder = png::Decoder::new(BufReader::new(File::open(path)?));
+    read_drawing(&fs::read(path)?)
+}
+
+fn read_drawing(file: &[u8]) -> io::Result<Drawing> {
+    let mut decoder = png::Decoder::new(io::Cursor::new(file));
     decoder.set_transformations(png::Transformations::IDENTITY);
     let mut reader = decoder.read_info().map_err(invalid)?;
     let info = reader.info();

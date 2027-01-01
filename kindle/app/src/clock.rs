@@ -22,7 +22,7 @@ use crate::{AppWindow, Screen};
 fn idle_limit(screen: Screen) -> Duration {
     Duration::from_secs(match screen {
         Screen::Home | Screen::Clock => 60,
-        Screen::Board | Screen::Settings | Screen::Weather | Screen::Town => 2 * 60,
+        Screen::Board | Screen::Settings | Screen::Weather | Screen::Town | Screen::Phones => 2 * 60,
         Screen::Typing | Screen::Drawing => 5 * 60,
     })
 }
@@ -225,7 +225,8 @@ impl Clock {
         self.panel.set_asleep(false);
         self.machine.dim(false);
         self.panel.refresh();
-        self.wait(CHECK);
+        // Soon, for an errand that someone may be waiting for.
+        self.wait(SETTLE);
     }
 
     /// The power button was pressed, or let go.

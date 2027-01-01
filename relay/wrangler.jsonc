@@ -1,0 +1,15 @@
+{
+  "name": "scribble-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-01",
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOARDS", "class_name": "Board" },
+      { "name": "GUESTS", "class_name": "GuestList" }
+    ]
+  },
+  // SQLite is the storage that the free plan has.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Board", "GuestList"] }],
+  // So that strangers who find the address can't fill it up.
+  "vars": { "MAX_BOARDS": "5" }
+}

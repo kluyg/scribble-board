@@ -1,6 +1,7 @@
 //! What the buttons do: moves notes between the files, the board and the pen.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -127,6 +128,8 @@ pub struct Board {
     /// What is on the big note, if that is a list. Checking one off changes only its row,
     /// so that only that is drawn again.
     items: RefCell<Rc<VecModel<ListItem>>>,
+    /// Notes from a phone that nobody has touched here yet.
+    fresh: RefCell<HashSet<String>>,
     /// The sizes and the number of small notes that the cards were last made for.
     cards_fit: Cell<(f32, f32, i32)>,
     fell_asleep: Cell<Option<SystemTime>>,
@@ -157,6 +160,7 @@ impl Board {
             page: Cell::new(0),
             thumbnails: RefCell::default(),
             items: RefCell::default(),
+            fresh: RefCell::default(),
             cards_fit: Cell::default(),
             fell_asleep: Cell::new(None),
             second_refresh: Timer::default(),
@@ -233,8 +237,45 @@ impl Board {
         self.app().set_problem(format!("{what}: {error}").into());
     }
 
-    /// Make this the big note on the board.
+    pub fn with_store<T>(&self, work: impl FnOnce(&mut Store) -> T) -> T {
+        work(&mut self.store.borrow_mut())
+    }
+
+    /// Show what came from the phones: the notes that changed, each with whether it is new,
+    /// and the one to make the big one. Not while a note is open. Returns whether there is
+    /// another big note now.
+    pub fn arrived(&self, changed: &[(String, bool)], big: Option<&str>) -> bool {
+        for (id, new) in changed {
+            self.thumbnails.borrow_mut().forget(id);
+            if *new {
+                self.fresh.borrow_mut().insert(id.clone());
+            }
+        }
+        let big = big.filter(|big| {
+            let store = self.store.borrow();
+            store.get(big).is_some() && store.last_opened().is_none_or(|note| note.id != *big)
+        });
+        if let Some(big) = big {
+            self.keep_big(big);
+        }
+        if changed.is_empty() && big.is_none() {
+            return false;
+        }
+        self.show_cards();
+        if matches!(self.app().get_screen(), Screen::Home | Screen::Board) {
+            self.panel.refresh();
+        }
+        big.is_some()
+    }
+
+    /// Someone opened this note here.
     fn opened(&self, id: &str) {
+        self.fresh.borrow_mut().remove(id);
+        self.keep_big(id);
+    }
+
+    /// Make this the big note on the board.
+    fn keep_big(&self, id: &str) {
         if let Err(error) = self.store.borrow_mut().set_last_opened(id) {
             log::error!("can't save which note was opened last: {error}");
         }
@@ -242,6 +283,7 @@ impl Board {
 
     /// `adding` only matters for a list.
     fn open(&self, id: &str, adding: bool) {
+        self.fresh.borrow_mut().remove(id);
         let content = self.store.borrow().get(id).map(|note| note.content.clone());
         let before = match content {
             None => return,
@@ -409,6 +451,7 @@ impl Board {
         let Some(done) = self.store.borrow().get(id).map(|note| note.done) else {
             return;
         };
+        self.fresh.borrow_mut().remove(id);
         let result = self.store.borrow_mut().set_done(id, !done);
         match result {
             Ok(()) => self.show_cards(),
@@ -425,6 +468,7 @@ impl Board {
 
     /// Check off an item on the big note, or uncheck it.
     fn toggle_item(&self, id: &str, index: usize) {
+        self.fresh.borrow_mut().remove(id);
         let Some(mut items) = self.items(id) else { return };
         let Some(item) = items.get_mut(index) else { return };
         item.done = !item.done;
@@ -520,6 +564,7 @@ impl Board {
         let mut card = Card {
             id: note.id.as_str().into(),
             done: note.done,
+            fresh: self.fresh.borrow().contains(&note.id),
             // The board can stay up for days without a change, so nothing like
             // "today" that goes stale.
             date: Local::new(UNIX_EPOCH + Duration::from_millis(note.created))
