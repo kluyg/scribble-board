@@ -93,7 +93,8 @@ Notes, tap an item to check it off or to uncheck it. **Add** opens the list for 
 a new line at the end, where the other items can be changed too. An item that is changed
 there is unchecked again. **Clear checked** removes the checked items for good, without
 asking. A list stays when everything on it is cleared, ready for the next time. A list
-that is longer than the note has pages, and a small one shows only what is left.
+that is longer than the note has pages. A small one shows only what is left, with each item
+on one line, in smaller text if needed.
 
 Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
 so replacing the app keeps them. Each is a `.json` file, which also has the items of a list, and a drawing also has a

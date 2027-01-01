@@ -206,6 +206,31 @@ fn using_lists() {
     draw(&window, UPRIGHT, "list-done.png");
     tap(60.0, big().1 - 38.0);
 
+    // On a small note each item has one line, also one that is wider than the note in
+    // the largest size.
+    for (items, lines) in [
+        ("Plums\nCucumber\nStrawberries\nBlueberries", 4),
+        ("Milk\nLight bulbs for the hallway and for the lamp next to the sofa\nEggs", 3),
+    ] {
+        let mut store = Store::open(&dir.0).unwrap();
+        let other = store.notes().iter().find(|note| note.id != id.as_str()).unwrap().id.clone();
+        let items = items.lines().map(|text| Item { text: text.into(), done: false }).collect();
+        store.set_items(&id, items).unwrap();
+        store.set_last_opened(&other).unwrap();
+        let settings = Settings::open(&settings_dir.0.join("x"));
+        let _board = Board::new(&app, panel.clone(), store, Rc::new(settings));
+        app.invoke_open_notes();
+        assert_eq!(app.get_cards().row_data(0).unwrap().id, id);
+        let pixels = draw(&window, UPRIGHT, &format!("list-small-lines-{lines}.png"));
+        // Inside the first small note, above its box.
+        let (left, top) = (24 * 2 + 8, HEIGHT as usize * 2 / 3 + 12 * 2 + 8);
+        let inked = |y: usize| {
+            pixels[y * WIDTH as usize + left..][..380].iter().any(|pixel| pixel.r < 128)
+        };
+        let starts = (top..top + 480).filter(|&y| inked(y) && !inked(y - 1)).count();
+        assert_eq!(starts, lines);
+    }
+
     // All sizes, in all places.
     let names = "Milk\nEggs\nBread\nOat milk\nCat food\nDishwasher tablets\nLight bulbs for the \
                  hallway, the small screw-in kind, and two for the lamp next to the sofa\nFoil\n\

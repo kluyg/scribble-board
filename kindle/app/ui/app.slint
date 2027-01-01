@@ -62,6 +62,33 @@ component FittingText inherits Rectangle {
     }
 }
 
+// A small list: every item stays on one line, so the longest one and the number of them
+// decide the size. An item too long for the smallest size is cut off, so that it doesn't
+// make the others hard to read.
+component FittingLines inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color;
+    in property <length> largest;
+
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        // A little less than what fits, as letters are placed on whole pixels.
+        font-size: root.largest * min(1, max(0.44, 0.98 * root.width / all.preferred-width), max(0.36, 0.98 * root.height / all.preferred-height));
+        color: root.text-color;
+        wrap: no-wrap;
+        overflow: elide;
+    }
+    // Only there to be measured.
+    all := Text {
+        visible: false;
+        text: root.text;
+        font-size: root.largest;
+        wrap: no-wrap;
+    }
+}
+
 // A line of a list, which can be tapped anywhere.
 component ListRow inherits Rectangle {
     in property <ListItem> item;
@@ -214,7 +241,16 @@ component NoteCard inherits Rectangle {
         height: root.picture-side;
         source: root.card.picture;
     }
-    if !root.card.drawn && !root.rows: FittingText {
+    if root.card.list && !root.big: FittingLines {
+        x: root.pad;
+        y: root.pad;
+        width: parent.width - 2 * root.pad;
+        height: parent.height - root.strip - root.pad;
+        text: root.card.text;
+        largest: 34 * root.unit;
+        text-color: root.card.done ? #888888 : black;
+    }
+    if !root.card.drawn && !root.card.list: FittingText {
         x: root.pad;
         y: root.pad;
         width: parent.width - 2 * root.pad;
