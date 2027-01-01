@@ -1,6 +1,7 @@
 //! What the buttons do: moves notes between the files, the board and the pen.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -118,6 +119,8 @@ pub struct Board {
     back: Cell<Screen>,
     page: Cell<usize>,
     thumbnails: RefCell<Thumbnails>,
+    /// The sizes and the number of small notes that the cards were last made for.
+    cards_fit: Cell<(f32, f32, i32)>,
     fell_asleep: Cell<Option<SystemTime>>,
     second_refresh: Timer,
 }
@@ -143,6 +146,7 @@ impl Board {
             back: Cell::new(Screen::Home),
             page: Cell::new(0),
             thumbnails: RefCell::default(),
+            cards_fit: Cell::default(),
             fell_asleep: Cell::new(None),
             second_refresh: Timer::default(),
         });
@@ -382,6 +386,7 @@ impl Board {
         if app.get_big_picture_side() <= 0.0 {
             return;
         }
+        self.cards_fit.set(cards_fit(&app));
         let store = self.store.borrow();
         let big = store.last_opened();
         app.set_big_card(match big {
@@ -449,9 +454,14 @@ impl Board {
         Ok(image)
     }
 
+    /// A turn changes several sizes, and this is called for each. By then all of them
+    /// are new, so making the cards once is enough.
     fn layout_changed(&self) {
         self.place_drawing();
-        if matches!(self.app().get_screen(), Screen::Home | Screen::Board) {
+        let app = self.app();
+        if matches!(app.get_screen(), Screen::Home | Screen::Board)
+            && self.cards_fit.get() != cards_fit(&app)
+        {
             self.show_cards();
         }
     }
@@ -520,27 +530,55 @@ impl Board {
     }
 }
 
+/// Everything about the layout that the cards depend on.
+fn cards_fit(app: &AppWindow) -> (f32, f32, i32) {
+    (app.get_big_picture_side(), app.get_picture_side(), app.get_cards_per_page())
+}
+
 /// A smaller copy in shades of gray, so that thin lines stay visible.
 fn shrink(drawing: &Drawing, side: u32, faded: bool) -> Image {
     let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(side, side);
+    let pixels = buffer.make_mut_slice();
+    pixels.fill(Rgb8Pixel { r: 255, g: 255, b: 255 });
     let from = drawing.side();
     let to = side as usize;
-    let edge = |n: usize| n * from / to;
-    for (index, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
-        let (column, row) = (index % to, index / to);
-        let (x0, y0) = (edge(column), edge(row));
-        let (x1, y1) = (edge(column + 1).max(x0 + 1), edge(row + 1).max(y0 + 1));
-        let mut inked = 0;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                inked += drawing.is_inked(x, y) as usize;
+    // Which of the drawing's rows or columns go into each one of the copy. Worked out
+    // once, as the Scribe's processor is slow and a drawing has 3 million pixels.
+    let parts: Vec<Range<usize>> = (0..to)
+        .map(|n| {
+            let start = n * from / to;
+            start..((n + 1) * from / to).max(start + 1)
+        })
+        .collect();
+    let row_bytes = from.div_ceil(8);
+    // How much ink each of the drawing's columns has in the rows that are being added up.
+    let mut inked = vec![0u16; row_bytes * 8];
+    for (rows, line) in parts.iter().zip(pixels.chunks_exact_mut(to)) {
+        // Most of a drawing is blank, so only look closer where there is ink.
+        let mut blank = true;
+        for row in drawing.bits()[rows.start * row_bytes..rows.end * row_bytes].chunks_exact(row_bytes) {
+            for (index, &byte) in row.iter().enumerate().filter(|&(_, &byte)| byte != 0) {
+                blank = false;
+                for (bit, count) in inked[index * 8..][..8].iter_mut().enumerate() {
+                    *count += u16::from(byte >> (7 - bit) & 1);
+                }
             }
         }
-        // Lines come out thinner than a pixel, so count them for more.
-        let darkness = (inked * 255 * 2 / ((x1 - x0) * (y1 - y0))).min(255);
-        let darkness = if faded { darkness * 2 / 5 } else { darkness };
-        let gray = 255 - darkness as u8;
-        *pixel = Rgb8Pixel { r: gray, g: gray, b: gray };
+        if blank {
+            continue;
+        }
+        for (columns, pixel) in parts.iter().zip(line) {
+            let ink: usize = inked[columns.clone()].iter().map(|&count| usize::from(count)).sum();
+            if ink == 0 {
+                continue;
+            }
+            // Lines come out thinner than a pixel, so count them for more.
+            let darkness = (ink * 255 * 2 / (columns.len() * rows.len())).min(255);
+            let darkness = if faded { darkness * 2 / 5 } else { darkness };
+            let gray = 255 - darkness as u8;
+            *pixel = Rgb8Pixel { r: gray, g: gray, b: gray };
+        }
+        inked.fill(0);
     }
     Image::from_rgb8(buffer)
 }
@@ -551,6 +589,39 @@ mod tests {
 
     fn thumbnail(id: &str, side: u32, done: bool) -> Thumbnail {
         Thumbnail { id: id.into(), side, done, image: Image::default() }
+    }
+
+    /// Compares with counting pixel by pixel.
+    #[test]
+    fn shrinking_counts_the_ink_under_each_pixel() {
+        for (from, to) in [(61, 17), (64, 64), (61, 53), (17, 40)] {
+            let mut drawing = Drawing::new(from);
+            for y in 0..from {
+                for x in 0..from {
+                    // With blank rows, and ink up to the edges.
+                    drawing.set(x, y, y % 9 < 4 && (x * 7 + y * 13) % 11 < 4);
+                }
+            }
+            for faded in [false, true] {
+                let small = shrink(&drawing, to as u32, faded).to_rgb8().unwrap();
+                for (index, pixel) in small.as_slice().iter().enumerate() {
+                    let part = |n: usize| {
+                        let start = n * from / to;
+                        start..((n + 1) * from / to).max(start + 1)
+                    };
+                    let (columns, rows) = (part(index % to), part(index / to));
+                    let all = columns.len() * rows.len();
+                    let ink = rows
+                        .flat_map(|y| columns.clone().map(move |x| (x, y)))
+                        .filter(|&(x, y)| drawing.is_inked(x, y))
+                        .count();
+                    let darkness = (ink * 510 / all).min(255);
+                    let darkness = if faded { darkness * 2 / 5 } else { darkness };
+                    assert_eq!(usize::from(pixel.r), 255 - darkness, "{from} to {to} at {index}");
+                    assert!(pixel.r == pixel.g && pixel.g == pixel.b);
+                }
+            }
+        }
     }
 
     #[test]

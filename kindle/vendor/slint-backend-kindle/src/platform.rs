@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::rc::Rc;
@@ -185,6 +186,7 @@ impl Platform for KindlePlatform {
         let wakealarm = find_wakealarm().ok();
         let mut last_interaction = Instant::now();
         let mut suspend_error = String::new();
+        let mut first_picture = true;
 
         loop {
             // A suspend cycle restarts the loop with a fresh stay-awake window.
@@ -281,6 +283,8 @@ impl Platform for KindlePlatform {
                 }
                 return Err(PlatformError::Other(format!("poll failed: {err}")));
             }
+
+            let woke_at = Instant::now();
 
             // Bail if either file descriptor has died to avoid waiting forever on input
             let err_bits = libc::POLLERR | libc::POLLHUP | libc::POLLNVAL;
@@ -498,7 +502,7 @@ impl Platform for KindlePlatform {
             let ink = self.pen.ink.borrow();
             let full_refresh = self.pen.full_refresh.take() || rotation_changed;
             let ink_on_panel = ink.area().map(|area| picture_view.rect_to_panel(area));
-            self.window.draw_if_needed(|renderer| {
+            let drawn = self.window.draw_if_needed(|renderer| {
                 renderer.set_rendering_rotation(match applied_rotation {
                     90 => RenderingRotation::Rotate90,
                     180 => RenderingRotation::Rotate180,
@@ -516,26 +520,19 @@ impl Platform for KindlePlatform {
                 let (w, h) = (size.width as usize, size.height as usize);
 
                 let gray = &mut gray_buffer[..w];
-                for row in 0..h {
-                    let start = (y0 + row) * width + x0;
-                    let rgb = &rgb_buffer[start..start + w];
-                    for (column, (g, p)) in gray.iter_mut().zip(rgb.iter()).enumerate() {
-                        let (px, py) = (x0 + column, y0 + row);
-                        let inked = ink_on_panel.is_some_and(|a| a.contains(px as f32, py as f32))
-                            && is_inked(&ink, picture_view, px, py);
-                        let value = if inked {
-                            0x00
-                        } else {
-                            to_gray(p)
-                        };
-                        // Black-and-white mode forces pure black/white based on threshold
-                        *g = if black_and_white {
-                            if value < 128 { 0x00 } else { 0xff }
-                        } else {
-                            value
-                        };
+                for y in y0..y0 + h {
+                    let start = y * width + x0;
+                    gray_line(&rgb_buffer[start..start + w], gray);
+                    if let Some(area) = ink_on_panel.filter(|a| (a.y0..a.y1).contains(&y)) {
+                        add_ink(&ink, picture_view, y, x0.max(area.x0)..(x0 + w).min(area.x1), x0, gray);
                     }
-                    frame_buffer.write_line(y0 + row, x0..x0 + w, gray);
+                    // Black-and-white mode forces pure black/white based on threshold
+                    if black_and_white {
+                        for value in gray.iter_mut() {
+                            *value = if *value < 128 { 0x00 } else { 0xff };
+                        }
+                    }
+                    frame_buffer.write_line(y, x0..x0 + w, gray);
                 }
 
                 // Every pixel was drawn again, so refresh the whole panel. No ghost
@@ -546,6 +543,13 @@ impl Platform for KindlePlatform {
                     frame_buffer.refresh_region(origin, size);
                 }
             });
+            // Without the time that the panel itself takes.
+            if drawn && first_picture {
+                first_picture = false;
+                log::info!("picture: first one {} ms after the start", self.start.elapsed().as_millis());
+            } else if drawn && rotation_changed {
+                log::info!("picture: turned in {} ms", woke_at.elapsed().as_millis());
+            }
         }
 
         frame_buffer.restore();
@@ -560,14 +564,22 @@ enum Stroke {
     Pointer,
 }
 
-fn to_gray(p: &Rgb8Pixel) -> u8 {
-    ((77 * p.r as u32 + 150 * p.g as u32 + 29 * p.b as u32) >> 8) as u8
+/// Only arithmetic, so that the compiler can do several pixels at a time.
+fn gray_line(rgb: &[Rgb8Pixel], gray: &mut [u8]) {
+    for (gray, p) in gray.iter_mut().zip(rgb) {
+        *gray = ((77 * p.r as u16 + 150 * p.g as u16 + 29 * p.b as u16) >> 8) as u8;
+    }
 }
 
-/// Whether there is ink on this panel pixel.
-fn is_inked(ink: &InkLayer, view: View, x: usize, y: usize) -> bool {
-    let (x, y) = view.to_app(x as f32, y as f32);
-    ink.is_inked(x as usize, y as usize)
+/// Blacken the inked pixels of these columns in row `y` of the panel. `line` starts at
+/// column `start`.
+fn add_ink(ink: &InkLayer, view: View, y: usize, columns: Range<usize>, start: usize, line: &mut [u8]) {
+    for x in columns {
+        let (app_x, app_y) = view.to_app(x as f32, y as f32);
+        if ink.is_inked(app_x as usize, app_y as usize) {
+            line[x - start] = 0x00;
+        }
+    }
 }
 
 /// Copy part of the ink layer to the screen, over what Slint last drew there.
@@ -582,13 +594,8 @@ fn draw_ink(
     let width = frame_buffer.width as usize;
     let mut line = vec![0u8; rect.x1 - rect.x0];
     for y in rect.y0..rect.y1 {
-        for (x, value) in (rect.x0..rect.x1).zip(line.iter_mut()) {
-            *value = if is_inked(ink, view, x, y) {
-                0x00
-            } else {
-                to_gray(&below[y * width + x])
-            };
-        }
+        gray_line(&below[y * width + rect.x0..y * width + rect.x1], &mut line);
+        add_ink(ink, view, y, rect.x0..rect.x1, rect.x0, &mut line);
         frame_buffer.write_line(y, rect.x0..rect.x1, &line);
     }
 }
