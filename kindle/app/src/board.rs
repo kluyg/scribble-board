@@ -1,7 +1,6 @@
 //! What the buttons do: moves notes between the files, the board and the pen.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -64,14 +63,49 @@ enum Before {
     Drawn(Drawing),
 }
 
-/// How many sizes of a drawing to keep, so that going back and forth between the home
-/// screen and the notes is quick.
-const THUMBNAIL_SIZES: usize = 2;
+/// Memory for small copies of drawings, in bytes. Enough for the home screen and the
+/// notes in one orientation, so that going back and forth is quick.
+const THUMBNAIL_MEMORY: usize = 32 << 20;
 
 struct Thumbnail {
+    id: String,
     side: u32,
     done: bool,
     image: Image,
+}
+
+impl Thumbnail {
+    fn bytes(&self) -> usize {
+        self.side as usize * self.side as usize * size_of::<Rgb8Pixel>()
+    }
+}
+
+/// The last used one is last.
+#[derive(Default)]
+struct Thumbnails(Vec<Thumbnail>);
+
+impl Thumbnails {
+    fn get(&mut self, id: &str, side: u32, done: bool) -> Option<Image> {
+        let index = self.0.iter().position(|t| (t.id.as_str(), t.side, t.done) == (id, side, done))?;
+        let known = self.0.remove(index);
+        let image = known.image.clone();
+        self.0.push(known);
+        Some(image)
+    }
+
+    /// Makes room by forgetting those that weren't used for longest.
+    fn add(&mut self, new: Thumbnail) {
+        self.0.retain(|t| t.id != new.id || t.done == new.done);
+        self.0.push(new);
+        let mut total: usize = self.0.iter().map(Thumbnail::bytes).sum();
+        while total > THUMBNAIL_MEMORY && self.0.len() > 1 {
+            total -= self.0.remove(0).bytes();
+        }
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.0.retain(|t| t.id != id);
+    }
 }
 
 pub struct Board {
@@ -83,8 +117,7 @@ pub struct Board {
     /// Where to go once the open note is done: the home screen or the board.
     back: Cell<Screen>,
     page: Cell<usize>,
-    /// The newest last.
-    thumbnails: RefCell<HashMap<String, Vec<Thumbnail>>>,
+    thumbnails: RefCell<Thumbnails>,
     fell_asleep: Cell<Option<SystemTime>>,
     second_refresh: Timer,
 }
@@ -256,10 +289,13 @@ impl Board {
                 match id.as_deref() {
                     None if drawing.is_blank() => Ok(None),
                     None => store.add_drawn(&drawing).map(Some),
-                    Some(id) if drawing.is_blank() => store.delete(id).map(|()| None),
+                    Some(id) if drawing.is_blank() => {
+                        self.thumbnails.borrow_mut().forget(id);
+                        store.delete(id).map(|()| None)
+                    }
                     Some(_) if drawing == *before => Ok(None),
                     Some(id) => {
-                        self.thumbnails.borrow_mut().remove(id);
+                        self.thumbnails.borrow_mut().forget(id);
                         store.set_drawing(id, &drawing).map(|()| None)
                     }
                 }
@@ -308,7 +344,7 @@ impl Board {
             if let Err(error) = deleted {
                 return self.problem("Couldn't delete this note", &error);
             }
-            self.thumbnails.borrow_mut().remove(&id);
+            self.thumbnails.borrow_mut().forget(&id);
         }
         *self.open.borrow_mut() = None;
         self.show(self.back.get());
@@ -342,6 +378,10 @@ impl Board {
     /// Fill the board, or the notes on the home screen, from the saved notes.
     fn show_cards(&self) {
         let app = self.app();
+        // At the start the window has no size yet. `layout_changed` is called once it has.
+        if app.get_big_picture_side() <= 0.0 {
+            return;
+        }
         let store = self.store.borrow();
         let big = store.last_opened();
         app.set_big_card(match big {
@@ -396,16 +436,16 @@ impl Board {
 
     fn thumbnail(&self, store: &Store, note: &Note, side: u32) -> std::io::Result<Image> {
         let mut thumbnails = self.thumbnails.borrow_mut();
-        let sizes = thumbnails.entry(note.id.clone()).or_default();
-        if let Some(known) = sizes.iter().find(|t| (t.side, t.done) == (side, note.done)) {
-            return Ok(known.image.clone());
+        if let Some(image) = thumbnails.get(&note.id, side, note.done) {
+            return Ok(image);
         }
         let image = shrink(&store.drawing(&note.id)?, side, note.done);
-        sizes.retain(|t| t.done == note.done);
-        if sizes.len() >= THUMBNAIL_SIZES {
-            sizes.remove(0);
-        }
-        sizes.push(Thumbnail { side, done: note.done, image: image.clone() });
+        thumbnails.add(Thumbnail {
+            id: note.id.clone(),
+            side,
+            done: note.done,
+            image: image.clone(),
+        });
         Ok(image)
     }
 
@@ -503,4 +543,31 @@ fn shrink(drawing: &Drawing, side: u32, faded: bool) -> Image {
         *pixel = Rgb8Pixel { r: gray, g: gray, b: gray };
     }
     Image::from_rgb8(buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thumbnail(id: &str, side: u32, done: bool) -> Thumbnail {
+        Thumbnail { id: id.into(), side, done, image: Image::default() }
+    }
+
+    #[test]
+    fn thumbnails_stay_within_their_memory() {
+        let mut known = Thumbnails::default();
+        known.add(thumbnail("used", 1589, false));
+        for n in 0..100 {
+            known.add(thumbnail(&n.to_string(), 1589, false));
+            assert!(known.0.iter().map(Thumbnail::bytes).sum::<usize>() <= THUMBNAIL_MEMORY);
+            assert!(known.get("used", 1589, false).is_some());
+        }
+        assert!(known.get("99", 1589, false).is_some() && known.get("0", 1589, false).is_none());
+
+        // A faded one takes the place of the others of that note.
+        known.add(thumbnail("used", 400, true));
+        assert!(known.get("used", 1589, false).is_none() && known.get("used", 400, true).is_some());
+        known.forget("used");
+        assert!(known.get("used", 400, true).is_none());
+    }
 }

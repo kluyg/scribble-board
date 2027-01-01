@@ -82,7 +82,8 @@ The clock shows the Kindle's own time, so set the time and the time zone there.
 **Draw** and **Type**, on the home screen or in Notes, start a new note, which becomes
 the big one once it is saved.
 A drawing has a pen, a marker, an eraser and undo. **Done** saves the note, and a note
-left empty is removed. Notes that are checked off go last. If there are more small
+left empty is removed. While typing, **Up** and **Down** turn the pages of a note that is
+longer than the screen. Notes that are checked off go last. If there are more small
 notes than fit, **More** in Notes shows the next ones.
 
 Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
