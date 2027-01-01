@@ -461,6 +461,12 @@ fn using_the_board() {
     assert_eq!((app.get_screen(), app.get_draft().as_str()), (Screen::Typing, "Q"));
     assert!(app.get_problem().starts_with("Couldn't save"));
     draw(&window, UPRIGHT, "problem.png");
+    // The message leaves Done free, and goes away when tapped.
+    finger.tap(width - 100.0, 50.0);
+    assert!(app.get_problem().starts_with("Couldn't save"));
+    finger.tap(300.0, 840.0);
+    assert_eq!((app.get_screen(), app.get_problem().as_str()), (Screen::Typing, ""));
+    finger.tap(width - 100.0, 50.0);
     std::fs::rename(&hidden, &dir.0).unwrap();
     board.sleep();
     assert_eq!(texts(), ["Q", "(drawing)", "Hi \n123"]);
@@ -628,4 +634,73 @@ fn using_the_board() {
         finger.bottom_key(0.95);
     }
     draw(&window, SIDEWAYS, "typing-long.png");
+
+    // Up and Down turn its pages, without moving the cursor.
+    let swipe = |from: f32, to: f32| {
+        let at = |y: f32| LogicalPosition::new(300.0, y * 2.0);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerPressed { position: at(from), button });
+        for step in 1..=10 {
+            let position = at(from + (to - from) * step as f32 / 10.0);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+        }
+        window.dispatch_event(WindowEvent::PointerReleased { position: at(to), button });
+        slint::platform::update_timers_and_animations();
+    };
+    let up = || finger.tap(finger.size().0 / 2.0 - 90.0, 50.0);
+    let down = || finger.tap(finger.size().0 / 2.0 + 50.0, 50.0);
+    // The line that a tap near the top or the bottom of the paper leads to.
+    let line_at = |y: f32| {
+        let before = app.get_draft();
+        finger.tap(150.0, y);
+        finger.bottom_key(0.5);
+        let after = app.get_draft();
+        let common = before.bytes().zip(after.bytes()).take_while(|(a, b)| a == b).count();
+        finger.bottom_key(0.77);
+        assert_eq!(app.get_draft(), before);
+        before[..common].matches('\n').count()
+    };
+    let lines: Vec<String> = (0..60).map(|n| format!("Line {n}")).collect();
+    for (width, height, rotation, name) in [
+        (HEIGHT, WIDTH, SIDEWAYS, "typing-pages-landscape.png"),
+        (WIDTH, HEIGHT, UPRIGHT, "typing-pages.png"),
+    ] {
+        turn(width, height);
+        app.set_draft(lines.join("\n").into());
+        for _ in 0..6 {
+            up();
+        }
+        assert_eq!(line_at(130.0), 0);
+        down();
+        draw(&window, rotation, name);
+        let second = line_at(130.0);
+        assert!(second > 5 && second < 20, "{second}");
+        for _ in 0..6 {
+            down();
+        }
+        let bottom = finger.size().1 - if width > height { 290.0 } else { 330.0 } - 24.0 - 14.0;
+        assert_eq!(line_at(bottom - 40.0), 59);
+        // A swipe must not make the next key replace what it went over.
+        swipe(bottom - 40.0, 150.0);
+        finger.key(3, 0);
+        assert_eq!(app.get_draft().len(), lines.join("\n").len() + 1);
+        finger.tap(150.0, 300.0);
+        finger.tap(150.0, 300.0);
+        finger.bottom_key(0.77);
+        assert_eq!(app.get_draft().len(), lines.join("\n").len());
+    }
+    // Problems while drawing leave the buttons free.
+    app.set_draft("".into());
+    app.invoke_finish();
+    app.invoke_new_drawn();
+    for (width, height, rotation, name) in [
+        (HEIGHT, WIDTH, SIDEWAYS, "drawing-problem-landscape.png"),
+        (WIDTH, HEIGHT, UPRIGHT, "drawing-problem.png"),
+    ] {
+        turn(width, height);
+        app.set_problem("Couldn't save this note: No space left on device (os error 28)".into());
+        draw(&window, rotation, name);
+        finger.tool(6);
+        assert_eq!((app.get_screen(), app.get_problem().as_str()), (Screen::Drawing, ""));
+    }
 }

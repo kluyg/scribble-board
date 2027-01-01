@@ -132,11 +132,44 @@ component NoteCard inherits Rectangle {
     }
 }
 
+// Says what went wrong, until it is tapped.
+component ProblemBar inherits Rectangle {
+    in property <string> problem;
+    in property <length> unit;
+    // For a narrow place: the hint goes below the text instead of next to it.
+    in property <bool> narrow;
+    callback dismiss();
+
+    background: black;
+    message := Text {
+        x: (root.narrow ? 8 : 16) * root.unit;
+        width: parent.width - 2 * self.x - (root.narrow ? 0px : hint.width + 16 * root.unit);
+        height: parent.height - (root.narrow ? hint.height + 10 * root.unit : 0px);
+        y: 0px;
+        text: root.problem;
+        font-size: (root.narrow ? 16 : 22) * root.unit;
+        color: white;
+        vertical-alignment: center;
+        wrap: root.narrow ? word-wrap : no-wrap;
+        overflow: elide;
+    }
+    hint := Text {
+        x: root.narrow ? message.x : parent.width - self.width - message.x;
+        y: root.narrow ? parent.height - self.height - 8 * root.unit : (parent.height - self.height) / 2;
+        text: "Tap to dismiss";
+        font-size: (root.narrow ? 16 : 20) * root.unit;
+        font-weight: 700;
+        color: white;
+    }
+    TouchArea { clicked => { root.dismiss(); } }
+}
+
 component TypingScreen inherits Rectangle {
     in property <length> unit;
     in property <length> margin;
     in property <bool> wide;
     in-out property <string> draft;
+    in-out property <string> problem;
     callback key(string);
     callback finish();
     callback delete();
@@ -161,19 +194,52 @@ component TypingScreen inherits Rectangle {
         label: "Done";
         tapped => { root.finish(); }
     }
+    // Turning pages rather than scrolling along with a finger, which e-ink is too slow
+    // for. Only there when the note is longer than the paper.
+    if paper.scroll > 0px: PushButton {
+        unit: root.unit;
+        x: root.width / 2 - self.width - 26 * root.unit;
+        y: root.margin;
+        width: 130 * root.unit;
+        height: 64 * root.unit;
+        label: "Up";
+        tapped => { paper.turn-page(-1); }
+    }
+    if paper.scroll < paper.end: PushButton {
+        unit: root.unit;
+        x: root.width / 2 - 14 * root.unit;
+        y: root.margin;
+        width: 130 * root.unit;
+        height: 64 * root.unit;
+        label: "Down";
+        tapped => { paper.turn-page(1); }
+    }
     paper := Rectangle {
         x: root.margin;
         y: root.margin + 78 * root.unit;
         width: root.width - 2 * root.margin;
-        height: keyboard.y - self.y - 14 * root.unit;
+        height: keyboard.y - self.y - 14 * root.unit - (root.problem == "" ? 0px : 76 * root.unit);
         border-width: 2px;
         border-color: black;
         border-radius: 10 * root.unit;
         clip: true;
         property <length> pad: 16 * root.unit;
         property <length> line: 44 * root.unit;
-        // Keep the line being typed in view when the note is longer than the paper.
-        property <length> scroll: max(0px, input.cursor-y + paper.line - (paper.height - 2 * paper.pad));
+        property <length> view: self.height - 2 * self.pad;
+        // How far down the note the top of the paper is, and how far that can go.
+        property <length> scroll;
+        property <length> end: max(0px, max(input.preferred-height, input.cursor-y + self.line) - self.view);
+
+        function turn-page(by: int) {
+            // Leaves a line of the page before.
+            self.scroll = clamp(self.scroll + by * (self.view - self.line), 0px, self.end);
+        }
+        // Keep the line being typed in view.
+        function follow() {
+            self.scroll = clamp(self.scroll, max(0px, input.cursor-y + self.line - self.view), max(0px, min(input.cursor-y, self.end)));
+        }
+        changed view => { self.follow(); }
+
         Rectangle {
             x: paper.pad;
             y: paper.pad;
@@ -192,13 +258,26 @@ component TypingScreen inherits Rectangle {
                 font-size: 34 * root.unit;
                 color: black;
                 text-cursor-width: 2 * root.unit;
+                // A swipe or a second tap would select text, see below.
+                selection-background-color: transparent;
+                selection-foreground-color: black;
                 cursor-position-changed(position) => { self.cursor-y = position.y; }
                 init => {
                     self.focus();
                     self.set-selection-offsets(1000000, 1000000);
+                    paper.follow();
                 }
             }
         }
+    }
+    if root.problem != "": ProblemBar {
+        unit: root.unit;
+        x: root.margin;
+        y: paper.y + paper.height + 12 * root.unit;
+        width: paper.width;
+        height: 64 * root.unit;
+        problem: root.problem;
+        dismiss => { root.problem = ""; }
     }
     keyboard := Keyboard {
         unit: root.unit;
@@ -206,7 +285,12 @@ component TypingScreen inherits Rectangle {
         y: root.height - root.margin - self.height;
         width: root.width - 2 * root.margin;
         height: (root.wide ? 290 : 330) * root.unit;
-        key(text) => { root.key(text); }
+        key(text) => {
+            // Otherwise the key would replace everything that a swipe went over.
+            input.clear-selection();
+            root.key(text);
+            paper.follow();
+        }
         init => { self.shift = root.draft == ""; }
     }
 }
@@ -737,6 +821,7 @@ export component AppWindow inherits Window {
         margin: root.margin;
         wide: root.wide;
         draft <=> root.draft;
+        problem <=> root.problem;
         key(text) => { root.key(text); }
         finish => { root.finish(); }
         delete => { root.confirm = Confirm.delete-note; }
@@ -771,6 +856,17 @@ export component AppWindow inherits Window {
                 if (index == 7) { root.finish(); }
             }
         }
+        // In the gap before Done, as ink would cover it on the canvas.
+        if root.problem != "": ProblemBar {
+            narrow: true;
+            unit: root.unit;
+            x: root.margin + mod(6, parent.panel-columns) * (parent.button-width + root.gap);
+            y: root.margin + floor(6 / parent.panel-columns) * (parent.button-height + root.gap);
+            width: parent.button-width;
+            height: parent.button-height;
+            problem: root.problem;
+            dismiss => { root.problem = ""; }
+        }
         // Around the canvas, so that no ink covers it.
         Rectangle {
             x: root.canvas-x - 4px;
@@ -782,24 +878,15 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Elsewhere the footer shows problems. On the home screen this leaves the clock free.
-    if root.problem != "" && (root.home || root.screen == Screen.typing || root.screen == Screen.drawing): Rectangle {
+    // Below the clock, to leave that free. The footer shows problems in Notes and Settings.
+    if root.problem != "" && root.home: ProblemBar {
+        unit: root.unit;
         x: root.margin;
-        y: root.home ? root.big-y : root.margin;
-        width: root.home ? root.big-width : root.width - 2 * root.margin;
+        y: root.big-y;
+        width: root.big-width;
         height: 64 * root.unit;
-        background: black;
-        Text {
-            x: 16 * root.unit;
-            width: parent.width - 32 * root.unit;
-            height: 100%;
-            text: root.problem;
-            font-size: 22 * root.unit;
-            color: white;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        TouchArea { clicked => { root.problem = ""; } }
+        problem: root.problem;
+        dismiss => { root.problem = ""; }
     }
 
     if root.confirm != Confirm.nothing: Rectangle {
