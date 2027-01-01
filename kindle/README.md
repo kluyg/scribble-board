@@ -4,8 +4,8 @@ A helper for the fridge or the kitchen counter, on a jailbroken 2022 Kindle Scri
 Its home screen shows the time and the notes at a glance: the note opened last is big,
 with the clock above it and four more notes. Tap the clock or a note to open its app:
 
-- **Notes**: a shared board. Anyone at home can type a note or draw one with the
-  pen, check it off and delete it. The note opened last fills two thirds of the
+- **Notes**: a shared board. Anyone at home can type a note, draw one with the
+  pen or make a list, check it off and delete it. The note opened last fills two thirds of the
   screen, with the others as small ones beside or below it. Tap a small note to make
   it the big one, and tap the big one to edit it.
 - **Clock**: the time and date, as large as fits.
@@ -15,6 +15,8 @@ with the clock above it and four more notes. Tap the clock or a note to open its
 ![The home screen in portrait, with the clock, a drawn heart as the big note and four small notes, and in landscape, with the big note on the left](docs/home.png)
 
 ![Notes in portrait, with a drawn heart as the big note and four small notes below it, and in landscape, with a typed list on the left and six small notes on the right](docs/notes.png)
+
+![A shopping list as the big note: in portrait on the home screen with five items, and in landscape in Notes with 20 items on two pages](docs/lists.png)
 
 ![The settings and the clock](docs/settings-clock.png)
 
@@ -79,15 +81,22 @@ The clock shows the Kindle's own time, so set the time and the time zone there.
 
 ## Notes
 
-**Draw** and **Type**, on the home screen or in Notes, start a new note, which becomes
-the big one once it is saved.
+**Draw**, **Type** and **List**, on the home screen or in Notes, start a new note, which
+becomes the big one once it is saved.
 A drawing has a pen, a marker, an eraser and undo. **Done** saves the note, and a note
 left empty is removed. While typing, **Up** and **Down** turn the pages of a note that is
 longer than the screen. Notes that are checked off go last. If there are more small
 notes than fit, **More** in Notes shows the next ones.
 
+A list has an item on each line. When it is the big note, on the home screen or in
+Notes, tap an item to check it off or to uncheck it. **Add** opens the list for typing on
+a new line at the end, where the other items can be changed too. An item that is changed
+there is unchecked again. **Clear checked** removes the checked items for good, without
+asking. A list stays when everything on it is cleared, ready for the next time. A list
+that is longer than the note has pages, and a small one shows only what is left.
+
 Notes are in `scribble-board/notes` on the Kindle's drive, outside the app's folder,
-so replacing the app keeps them. Each is a `.json` file, and a drawing also has a
+so replacing the app keeps them. Each is a `.json` file, which also has the items of a list, and a drawing also has a
 black-and-white `.png` with the same name. The file `last-opened` says which note is
 the big one. To reach them by USB, close the app
 first. While it is open, USB only charges.

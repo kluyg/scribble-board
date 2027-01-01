@@ -76,22 +76,22 @@ impl Finger<'_> {
     }
     fn home_all_notes(&self) {
         let (width, height) = self.size();
-        self.tap(if width > height { width - 190.0 } else { width - 440.0 }, height - 50.0);
+        self.tap(if width > height { width - 190.0 } else { width - 553.0 }, height - 50.0);
     }
     fn home_draw(&self) {
         let (width, height) = self.size();
         if width > height {
-            self.tap(width - 300.0, height - 24.0 - 52.0 - 12.0 - 36.0);
+            self.tap(width - 343.0, height - 24.0 - 52.0 - 12.0 - 36.0);
         } else {
-            self.tap(width - 310.0, height - 50.0);
+            self.tap(width - 411.0, height - 50.0);
         }
     }
     fn home_type(&self) {
         let (width, height) = self.size();
         if width > height {
-            self.tap(width - 100.0, height - 24.0 - 52.0 - 12.0 - 36.0);
+            self.tap(width - 213.0, height - 24.0 - 52.0 - 12.0 - 36.0);
         } else {
-            self.tap(width - 180.0, height - 50.0);
+            self.tap(width - 289.0, height - 50.0);
         }
     }
     /// The button in Settings that closes the app.
@@ -160,17 +160,17 @@ impl Finger<'_> {
     fn draw_button(&self) {
         let (width, height) = self.size();
         if width > height {
-            self.tap(self.side().0 + 90.0, 60.0);
+            self.tap(self.side().0 + 59.0, 60.0);
         } else {
-            self.tap(width - 353.0, height - 50.0);
+            self.tap(width - 420.0, height - 50.0);
         }
     }
     fn type_button(&self) {
         let (width, height) = self.size();
         if width > height {
-            self.tap(width - 24.0 - 90.0, 60.0);
+            self.tap(self.side().0 + 189.0, 60.0);
         } else {
-            self.tap(width - 211.0, height - 50.0);
+            self.tap(width - 308.0, height - 50.0);
         }
     }
     /// More, for the next page of small notes.
@@ -179,7 +179,7 @@ impl Finger<'_> {
         if width > height {
             self.tap(width - 74.0, height - 114.0);
         } else {
-            self.tap(450.0, height - 50.0);
+            self.tap(404.0, height - 50.0);
         }
     }
     /// The buttons next to the canvas, in order.
@@ -240,6 +240,7 @@ fn using_the_board() {
             .map(|note| match &note.content {
                 Content::Typed { text } => text.clone(),
                 Content::Drawn => "(drawing)".into(),
+                Content::List { .. } => "(list)".into(),
             })
             .collect()
     };

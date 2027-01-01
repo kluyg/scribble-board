@@ -20,6 +20,37 @@ pub const DRAWING_SIDE: usize = 1760;
 pub enum Content {
     Typed { text: String },
     Drawn,
+    /// Can be empty once everything on it was checked and cleared.
+    List { items: Vec<Item> },
+}
+
+/// A line of a list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub text: String,
+    pub done: bool,
+}
+
+/// The items as text, one on each line.
+pub fn to_lines(items: &[Item]) -> String {
+    items.iter().map(|item| item.text.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// The items in a text with one on each line. Those with the same text as one from
+/// `before` stay checked. A changed one counts as new, so that nothing is missed.
+pub fn from_lines(text: &str, before: &[Item]) -> Vec<Item> {
+    let mut left: Vec<&Item> = before.iter().collect();
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| Item {
+            text: line.to_owned(),
+            done: left
+                .iter()
+                .position(|item| item.text.trim() == line)
+                .is_some_and(|index| left.remove(index).done),
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +137,10 @@ impl Store {
         self.add(Content::Drawn, Some(drawing))
     }
 
+    pub fn add_list(&mut self, items: Vec<Item>) -> io::Result<String> {
+        self.add(Content::List { items }, None)
+    }
+
     fn add(&mut self, content: Content, drawing: Option<&Drawing>) -> io::Result<String> {
         let now = now();
         // The Kindle's clock can jump back, so the time alone may be taken.
@@ -130,6 +165,13 @@ impl Store {
     pub fn set_text(&mut self, id: &str, text: &str) -> io::Result<()> {
         self.change(id, |note| {
             note.content = Content::Typed { text: text.to_owned() };
+            note.updated = now();
+        })
+    }
+
+    pub fn set_items(&mut self, id: &str, items: Vec<Item>) -> io::Result<()> {
+        self.change(id, |note| {
+            note.content = Content::List { items };
             note.updated = now();
         })
     }
@@ -315,6 +357,37 @@ mod tests {
         assert_eq!(store.last_opened().unwrap().id, ids[0]);
         store.delete(&ids[0]).unwrap();
         assert_eq!(store.last_opened().unwrap().id, ids[2]);
+    }
+
+    fn item(text: &str, done: bool) -> Item {
+        Item { text: text.into(), done }
+    }
+
+    #[test]
+    fn lists_survive_reopening() {
+        let dir = TempDir::new();
+        let mut store = Store::open(&dir.0).unwrap();
+        let id = store.add_list(vec![item("Milk", false), item("Eggs", false)]).unwrap();
+        store.set_items(&id, vec![item("Milk", true), item("Eggs", false)]).unwrap();
+        let empty = store.add_list(Vec::new()).unwrap();
+        let store = Store::open(&dir.0).unwrap();
+        assert_eq!(store.unreadable, 0);
+        assert_eq!(
+            store.get(&id).unwrap().content,
+            Content::List { items: vec![item("Milk", true), item("Eggs", false)] }
+        );
+        assert_eq!(store.get(&empty).unwrap().content, Content::List { items: Vec::new() });
+    }
+
+    #[test]
+    fn editing_a_list_keeps_what_is_checked() {
+        let before = [item("Milk", true), item("Eggs", false), item("Bread", true)];
+        assert_eq!(from_lines(&to_lines(&before), &before), before);
+        assert_eq!(
+            from_lines("\n Bread \n\nMilk\nMilk\nEggs, 12\n", &before),
+            [item("Bread", true), item("Milk", true), item("Milk", false), item("Eggs, 12", false)]
+        );
+        assert_eq!(from_lines(" \n\n", &before), []);
     }
 
     #[test]
