@@ -6,12 +6,15 @@
 //! would show it, so whatever the app drew last stays on the e-ink.
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
-use crate::lipc;
+use crate::lipc::{self, Service};
 
-const POWERD: &str = "com.lab126.powerd";
-const BATTERY: &str = "/sys/class/power_supply/bd71827_bat/capacity";
+const POWERD: &Service =
+    &Service { name: "com.lab126.powerd", patience: Duration::from_secs(3) };
+const BATTERY: &str = "/sys/class/power_supply/bd71827_bat";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerEvent {
@@ -45,7 +48,7 @@ impl Listener {
     /// `report` is called on another thread.
     pub fn start(report: impl Fn(PowerEvent) + Send + 'static) -> std::io::Result<Self> {
         let mut child = Command::new("lipc-wait-event")
-            .args(["-m", "-s", "0", POWERD, "goingToScreenSaver,outOfScreenSaver"])
+            .args(["-m", "-s", "0", POWERD.name, "goingToScreenSaver,outOfScreenSaver"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -109,7 +112,25 @@ pub fn set_front_light(intensity: u32) {
 }
 
 pub fn battery_percent() -> Option<u8> {
-    std::fs::read_to_string(BATTERY).ok()?.trim().parse().ok()
+    std::fs::read_to_string(Path::new(BATTERY).join("capacity")).ok()?.trim().parse().ok()
+}
+
+/// Whether the Kindle gets power from a cable. In doubt it doesn't, as it has to sleep
+/// then.
+pub fn plugged_in() -> bool {
+    std::fs::read_to_string(Path::new(BATTERY).join("status")).is_ok_and(|s| is_plugged_in(&s))
+}
+
+fn is_plugged_in(battery_status: &str) -> bool {
+    matches!(battery_status.trim(), "Charging" | "Full")
+}
+
+/// For the log: what the kernel says about the battery and the USB port.
+pub fn cable_state() -> String {
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default().trim().to_owned();
+    let ports: Vec<_> = std::fs::read_dir("/sys/class/udc").into_iter().flatten().flatten()
+        .map(|port| read(&port.path().join("state"))).collect();
+    format!("battery {:?}, USB {ports:?}", read(&Path::new(BATTERY).join("status")))
 }
 
 #[cfg(test)]
@@ -125,5 +146,7 @@ mod tests {
         assert_eq!(PowerEvent::from_state("active\n"), Some(PowerEvent::Wake));
         assert_eq!(PowerEvent::from_state("screenSaver"), Some(PowerEvent::Sleep));
         assert_eq!(PowerEvent::from_state(""), None);
+        assert!(is_plugged_in("Charging\n") && is_plugged_in("Full\n"));
+        assert!(!is_plugged_in("Discharging\n") && !is_plugged_in(""));
     }
 }

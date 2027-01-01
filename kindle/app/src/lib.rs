@@ -8,6 +8,7 @@ pub mod notes;
 pub mod power;
 pub mod settings;
 pub mod time;
+pub mod watchdog;
 pub mod weather;
 pub mod wifi;
 

@@ -43,6 +43,12 @@ const ERRAND_CHECK: Duration = Duration::from_secs(1);
 /// Kindles refuse to suspend now and then, mostly just after waking up. Then try
 /// again, but only this often each minute.
 const MAX_FAILURES: u32 = 4;
+/// With a cable in, the Kindle has power enough to stay awake. How often to look whether it
+/// still is.
+const CABLE_CHECK: Duration = Duration::from_secs(10);
+/// Don't suspend for this long after the cable was pulled out, while the Kindle still
+/// closes the USB connection.
+const UNPLUGGED: Duration = Duration::from_secs(20);
 
 /// The parts of the Kindle that the clock needs. Tests use a stand-in.
 pub trait Machine {
@@ -58,6 +64,7 @@ pub trait Machine {
     fn suspend(&self, delay: Duration);
     fn hears_power_button(&self) -> bool;
     fn battery(&self) -> Option<u8>;
+    fn plugged_in(&self) -> bool;
 }
 
 /// Since the last line in the log.
@@ -87,6 +94,9 @@ pub struct Clock {
     /// Attempts to suspend that didn't last, this minute.
     failures: Cell<u32>,
     counts: Counts,
+    plugged_in: Cell<bool>,
+    /// When the cable was last seen, unless it is in.
+    unplugged: Cell<Option<Instant>>,
     /// Something else to do at each look at the time. See [`Clock::set_errand`].
     errand: RefCell<Option<Box<dyn Fn() -> bool>>>,
     /// Whether anything was logged since the clock was started.
@@ -114,6 +124,8 @@ impl Clock {
             alarm: Cell::new(None),
             failures: Cell::new(0),
             counts: Counts::default(),
+            plugged_in: Cell::new(false),
+            unplugged: Cell::new(None),
             errand: RefCell::new(None),
             logged: Cell::new(false),
         });
@@ -267,6 +279,7 @@ impl Clock {
 
     fn tick(self: &Rc<Self>) {
         self.show_time();
+        self.look_at_cable();
         let busy = self.errand.borrow().as_ref().is_some_and(|errand| errand());
         if !self.resting.get() {
             if self.held.get() && self.machine.idle_time() >= idle_limit(self.app().get_screen()) {
@@ -282,6 +295,16 @@ impl Clock {
         if busy {
             return self.wait(ERRAND_CHECK);
         }
+        if self.plugged_in.get() {
+            return self.wait(CABLE_CHECK);
+        }
+        if let Some(then) = self.unplugged.get() {
+            let wait = UNPLUGGED.saturating_sub(self.machine.uptime().duration_since(then));
+            if !wait.is_zero() {
+                return self.wait(wait);
+            }
+            self.unplugged.set(None);
+        }
         let left = until_next_minute(self.machine.now());
         if left < TOO_SHORT || self.failures.get() >= MAX_FAILURES {
             return self.wait(Duration::MAX);
@@ -290,6 +313,14 @@ impl Clock {
         let delay = Duration::from_secs(left.as_secs() + 1);
         self.alarm.set(Some(self.machine.now() + delay));
         self.machine.suspend(delay);
+    }
+
+    fn look_at_cable(&self) {
+        let plugged_in = self.machine.plugged_in();
+        if self.plugged_in.replace(plugged_in) != plugged_in {
+            log::info!("clock: cable {}", if plugged_in { "in" } else { "out" });
+            self.unplugged.set((!plugged_in).then(|| self.machine.uptime()));
+        }
     }
 
     fn show_time(&self) {

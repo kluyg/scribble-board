@@ -70,6 +70,9 @@ enum Before {
 /// notes in one orientation, so that going back and forth is quick.
 const THUMBNAIL_MEMORY: usize = 32 << 20;
 
+/// How long powerd gets to say that the power button woke the Kindle.
+const WAKE_LIMIT: Duration = Duration::from_secs(3);
+
 struct Thumbnail {
     id: String,
     side: u32,
@@ -128,6 +131,8 @@ pub struct Board {
     cards_fit: Cell<(f32, f32, i32)>,
     fell_asleep: Cell<Option<SystemTime>>,
     second_refresh: Timer,
+    /// Runs while powerd should be waking up.
+    overdue: slint::Timer,
 }
 
 impl Board {
@@ -155,6 +160,7 @@ impl Board {
             cards_fit: Cell::default(),
             fell_asleep: Cell::new(None),
             second_refresh: Timer::default(),
+            overdue: slint::Timer::default(),
         });
         board.connect(app);
         board.show_cards();
@@ -607,6 +613,7 @@ impl Board {
         if !app.get_asleep() {
             return;
         }
+        self.overdue.stop();
         app.set_asleep(false);
         self.panel.set_asleep(false);
         app.invoke_start_clock();
@@ -620,6 +627,23 @@ impl Board {
         } else {
             self.second_refresh.stop();
         }
+    }
+
+    /// powerd wakes the Kindle when the power button is pressed, and then says so. If it
+    /// doesn't, such as after USB was used, wake up without it: nothing else would.
+    pub fn power_button(self: &Rc<Self>, pressed: bool) {
+        if !pressed || !self.app().get_asleep() {
+            return;
+        }
+        let board = Rc::downgrade(self);
+        self.overdue.start(slint::TimerMode::SingleShot, WAKE_LIMIT, move || {
+            if let Some(board) = board.upgrade()
+                && board.app().get_asleep()
+            {
+                log::warn!("power: no word of waking up, so waking up without it");
+                board.wake();
+            }
+        });
     }
 
     fn refresh_again(self: &Rc<Self>, after: Duration) {
