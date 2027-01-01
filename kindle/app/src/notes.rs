@@ -117,7 +117,11 @@ impl Store {
             write_file(&self.file(&id, "png"), &encode(drawing)?)?;
         }
         let note = Note { id: id.clone(), created: now, updated: now, done: false, content };
-        self.write(&note)?;
+        if let Err(error) = self.write(&note) {
+            // Nothing would ever use the picture.
+            let _ = fs::remove_file(self.file(&id, "png"));
+            return Err(error);
+        }
         self.notes.push(note);
         self.sort();
         Ok(id)
@@ -211,11 +215,19 @@ fn read_note(path: &Path) -> io::Result<Note> {
 pub(crate) fn write_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".new");
-    let mut file = File::create(&temporary)?;
-    file.write_all(contents)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)
+    let write = || {
+        let mut file = File::create(&temporary)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    };
+    let result = write();
+    if result.is_err() {
+        // Don't take up room, which may be what ran out.
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 /// In the file 1 is white, as usual for PNG. In a [`Drawing`] 1 is ink.
@@ -330,6 +342,15 @@ mod tests {
         let store = Store::open(&dir.0).unwrap();
         assert_eq!((store.notes().len(), store.unreadable), (1, 2));
         assert!(dir.0.join("5.json").exists());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_no_file_behind() {
+        let dir = TempDir::new();
+        let path = dir.0.join("note.json");
+        fs::create_dir(&path).unwrap();
+        assert!(write_file(&path, b"new").is_err());
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
 
     #[test]

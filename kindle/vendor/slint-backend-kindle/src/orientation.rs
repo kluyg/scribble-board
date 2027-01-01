@@ -194,7 +194,7 @@ impl TurnSensor {
         for n in 0..32 {
             let path = std::ffi::CString::new(format!("/dev/input/event{n}")).unwrap();
             // SAFETY: `path` is a valid C string.
-            let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+            let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
             if fd < 0 {
                 continue;
             }

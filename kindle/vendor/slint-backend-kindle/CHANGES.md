@@ -10,7 +10,7 @@ The examples are left out. These changes were made for the Scribe:
 - `src/power_key.rs` (new): watches the power button.
 - `src/power.rs`: adds a suspend that only happens with a wake-up alarm set.
 - `src/platform.rs`: handles pen input, suspends when the app asks, ignores input while the app says the Kindle sleeps, can redraw everything without ghosts, turns off cursor blinking and restores the previous screen on exit.
-- `src/touch.rs`: ignores touches while the pen is near, so a resting palm does nothing. Turning positions moved to `src/orientation.rs`.
+- `src/touch.rs`: ignores touches while the pen is near, so a resting palm does nothing. Programs that the app starts no longer inherit the touch screen. Turning positions moved to `src/orientation.rs`.
 - `src/framebuffer/`: adds a fast black-and-white refresh for ink, turns on the MediaTek fast mode, and sets the two history waveforms for MediaTek Kindles.
 - `src/lib.rs`: adds the calls for drawings (`load_drawing`, `drawing`, `place_drawing`, `set_pen_tool`, `undo_ink`, `clear_ink`, `on_stroke`), `refresh_screen`, `set_asleep`, `on_input_asleep`, `idle_time`, `suspend`, `on_resume`, `has_power_key` and `on_power_key`.
 

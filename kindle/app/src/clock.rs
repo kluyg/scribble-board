@@ -78,6 +78,8 @@ pub struct Clock {
     shown: Cell<u64>,
     /// When the button last did something.
     changed: Cell<Option<Instant>>,
+    /// Don't suspend before this, see [`SETTLE`].
+    settled: Cell<Option<Instant>>,
     /// When the Kindle was meant to wake up.
     alarm: Cell<Option<SystemTime>>,
     /// Attempts to suspend that didn't last, this minute.
@@ -104,6 +106,7 @@ impl Clock {
             resting: Cell::new(false),
             shown: Cell::new(0),
             changed: Cell::new(None),
+            settled: Cell::new(None),
             alarm: Cell::new(None),
             failures: Cell::new(0),
             counts: Counts::default(),
@@ -175,7 +178,9 @@ impl Clock {
         self.app().invoke_put_away();
         self.resting.set(true);
         self.failures.set(0);
-        self.changed.set(Some(self.machine.uptime()));
+        let now = self.machine.uptime();
+        self.changed.set(Some(now));
+        self.settled.set(Some(now + SETTLE));
         self.app().set_clock_resting(true);
         self.panel.set_asleep(true);
         self.machine.dim(true);
@@ -255,6 +260,11 @@ impl Clock {
                 return self.rest();
             }
             return self.wait(CHECK);
+        }
+        // A new minute can begin in between, and is shown on time.
+        let unsettled = self.settled.get().and_then(|then| then.checked_duration_since(self.machine.uptime()));
+        if let Some(wait) = unsettled.filter(|wait| !wait.is_zero()) {
+            return self.wait(wait);
         }
         let left = until_next_minute(self.machine.now());
         if left < TOO_SHORT || self.failures.get() >= MAX_FAILURES {
