@@ -5,13 +5,13 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use slint::{ComponentHandle, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, Timer, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, Timer, VecModel, Weak};
 use slint_backend_kindle::{Drawing, KindleBackend, PenTool};
 
-use crate::notes::{Content, DRAWING_SIDE, Note, Store};
+use crate::notes::{Content, DRAWING_SIDE, Item, Note, Store, from_lines, to_lines};
 use crate::settings::Settings;
 use crate::time::Local;
-use crate::{AppWindow, Card, Confirm, Screen, Tool};
+use crate::{AppWindow, Card, Confirm, ListItem, Screen, Tool};
 
 /// The parts of the Kindle that the board needs. Tests use a stand-in.
 pub trait Panel {
@@ -62,6 +62,8 @@ struct Open {
 enum Before {
     Typed(String),
     Drawn(Drawing),
+    /// `adding` starts on a new line, and ends where the new items are.
+    List { items: Vec<Item>, adding: bool },
 }
 
 /// Memory for small copies of drawings, in bytes. Enough for the home screen and the
@@ -119,6 +121,9 @@ pub struct Board {
     back: Cell<Screen>,
     page: Cell<usize>,
     thumbnails: RefCell<Thumbnails>,
+    /// What is on the big note, if that is a list. Checking one off changes only its row,
+    /// so that only that is drawn again.
+    items: RefCell<Rc<VecModel<ListItem>>>,
     /// The sizes and the number of small notes that the cards were last made for.
     cards_fit: Cell<(f32, f32, i32)>,
     fell_asleep: Cell<Option<SystemTime>>,
@@ -146,6 +151,7 @@ impl Board {
             back: Cell::new(Screen::Home),
             page: Cell::new(0),
             thumbnails: RefCell::default(),
+            items: RefCell::default(),
             cards_fit: Cell::default(),
             fell_asleep: Cell::new(None),
             second_refresh: Timer::default(),
@@ -181,12 +187,18 @@ impl Board {
         on!(on_put_away, |board| board.put_away());
         on!(on_new_typed, |board| board.edit(None, Before::Typed(String::new())));
         on!(on_new_drawn, |board| board.edit(None, Before::Drawn(Drawing::new(DRAWING_SIDE))));
+        on!(on_new_list, |board| {
+            board.edit(None, Before::List { items: Vec::new(), adding: false });
+        });
+        on!(on_add_items, |board, id| board.open(&id, true));
+        on!(on_toggle_item, |board, id, index| board.toggle_item(&id, index as usize));
+        on!(on_clear_checked, |board, id| board.clear_checked(&id));
         on!(on_show_big, |board, id| {
             board.opened(&id);
             board.show_cards();
             board.panel.refresh();
         });
-        on!(on_open, |board, id| board.open(&id));
+        on!(on_open, |board, id| board.open(&id, false));
         on!(on_toggle_done, |board, id| board.toggle_done(&id));
         on!(on_turn_page, |board, by| board.turn_page(by));
         on!(on_finish, |board| board.finish(board.back.get()));
@@ -222,11 +234,13 @@ impl Board {
         }
     }
 
-    fn open(&self, id: &str) {
+    /// `adding` only matters for a list.
+    fn open(&self, id: &str, adding: bool) {
         let content = self.store.borrow().get(id).map(|note| note.content.clone());
         let before = match content {
             None => return,
             Some(Content::Typed { text }) => Before::Typed(text),
+            Some(Content::List { items }) => Before::List { items, adding },
             Some(Content::Drawn) => {
                 let drawing = self.store.borrow().drawing(id);
                 match drawing {
@@ -246,6 +260,18 @@ impl Board {
         match &before {
             Before::Typed(text) => {
                 app.set_draft(text.into());
+                app.set_typing_list(false);
+                app.set_new_line(text.is_empty());
+                app.set_screen(Screen::Typing);
+            }
+            Before::List { items, adding } => {
+                let mut text = to_lines(items);
+                if *adding && !items.is_empty() {
+                    text.push('\n');
+                }
+                app.set_draft(text.into());
+                app.set_typing_list(true);
+                app.set_new_line(*adding || items.is_empty());
                 app.set_screen(Screen::Typing);
             }
             Before::Drawn(drawing) => {
@@ -288,6 +314,16 @@ impl Board {
                     Some(id) => store.set_text(id, &text).map(|()| None),
                 }
             }
+            Before::List { items: before, .. } => {
+                let items = from_lines(&self.app().get_draft(), before);
+                match id.as_deref() {
+                    None if items.is_empty() => Ok(None),
+                    None => store.add_list(items).map(Some),
+                    Some(_) if items == *before => Ok(None),
+                    // Also without any items, as more can be added later.
+                    Some(id) => store.set_items(id, items).map(|()| None),
+                }
+            }
             Before::Drawn(before) => {
                 let drawing = self.panel.drawing();
                 match id.as_deref() {
@@ -314,12 +350,20 @@ impl Board {
     /// stays open, so that nothing is lost.
     fn finish(&self, then: Screen) {
         let was_open = self.open.borrow().is_some();
+        let adding = matches!(
+            *self.open.borrow(),
+            Some(Open { before: Before::List { adding: true, .. }, .. })
+        );
         match self.save() {
             Ok(()) => {
                 if was_open {
                     self.app().set_problem("".into());
                 }
                 self.show(then);
+                if adding {
+                    // The last one, where the new items are.
+                    self.app().set_list_page(i32::MAX);
+                }
             }
             Err(error) => self.problem("Couldn't save this note", &error),
         }
@@ -339,6 +383,7 @@ impl Board {
             self.page.set(0);
             self.finish(Screen::Home);
         }
+        app.set_list_page(0);
     }
 
     fn delete(&self) {
@@ -365,6 +410,44 @@ impl Board {
         }
     }
 
+    fn items(&self, id: &str) -> Option<Vec<Item>> {
+        match &self.store.borrow().get(id)?.content {
+            Content::List { items } => Some(items.clone()),
+            _ => None,
+        }
+    }
+
+    /// Check off an item on the big note, or uncheck it.
+    fn toggle_item(&self, id: &str, index: usize) {
+        let Some(mut items) = self.items(id) else { return };
+        let Some(item) = items.get_mut(index) else { return };
+        item.done = !item.done;
+        let row = ListItem { text: item.text.as_str().into(), done: item.done };
+        let any_checked = items.iter().any(|item| item.done);
+        let result = self.store.borrow_mut().set_items(id, items);
+        match result {
+            Ok(()) => {
+                self.items.borrow().set_row_data(index, row);
+                self.app().set_any_checked(any_checked);
+            }
+            Err(error) => self.problem("Couldn't save this", &error),
+        }
+    }
+
+    /// Take everything that is checked off this list.
+    fn clear_checked(&self, id: &str) {
+        let Some(mut items) = self.items(id) else { return };
+        items.retain(|item| !item.done);
+        let result = self.store.borrow_mut().set_items(id, items);
+        match result {
+            Ok(()) => {
+                self.show_cards();
+                self.panel.refresh();
+            }
+            Err(error) => self.problem("Couldn't save this", &error),
+        }
+    }
+
     fn turn_page(&self, by: i32) {
         self.page.set(self.page.get().saturating_add_signed(by as isize));
         self.show_cards();
@@ -375,6 +458,7 @@ impl Board {
     fn show(&self, screen: Screen) {
         self.panel.place(None);
         self.app().set_screen(screen);
+        self.app().set_list_page(0);
         self.show_cards();
         self.panel.refresh();
     }
@@ -389,6 +473,20 @@ impl Board {
         self.cards_fit.set(cards_fit(&app));
         let store = self.store.borrow();
         let big = store.last_opened();
+        if big.is_none_or(|big| app.get_big_card().id != big.id.as_str()) {
+            app.set_list_page(0);
+        }
+        let items: &[Item] = match big.map(|big| &big.content) {
+            Some(Content::List { items }) => items,
+            _ => &[],
+        };
+        app.set_any_checked(items.iter().any(|item| item.done));
+        let rows = items
+            .iter()
+            .map(|item| ListItem { text: item.text.as_str().into(), done: item.done });
+        let rows = Rc::new(rows.collect::<VecModel<_>>());
+        app.set_big_items(rows.clone().into());
+        *self.items.borrow_mut() = rows;
         app.set_big_card(match big {
             Some(note) => self.card(&store, note, app.get_big_picture_side()),
             None => Card::default(),
@@ -425,6 +523,10 @@ impl Board {
         };
         match &note.content {
             Content::Typed { text } => card.text = text.trim().into(),
+            Content::List { items } => {
+                card.list = true;
+                card.text = summary(items).into();
+            }
             Content::Drawn => match self.thumbnail(store, note, picture_side.max(1.0) as u32) {
                 Ok(image) => {
                     card.drawn = true;
@@ -527,6 +629,20 @@ impl Board {
                 board.panel.refresh();
             }
         });
+    }
+}
+
+/// What a list says as a small note: only what is left to do.
+fn summary(items: &[Item]) -> String {
+    let left: Vec<String> = items
+        .iter()
+        .filter(|item| !item.done)
+        .map(|item| format!("\u{2022} {}", item.text))
+        .collect();
+    match (items.is_empty(), left.is_empty()) {
+        (true, _) => "Empty list".into(),
+        (false, true) => "All checked".into(),
+        _ => left.join("\n"),
     }
 }
 
