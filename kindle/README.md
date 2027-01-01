@@ -9,14 +9,21 @@ with the clock above it and four more notes. Tap the clock or a note to open its
   screen, with the others as small ones beside or below it. Tap a small note to make
   it the big one, and tap the big one to edit it.
 - **Clock**: the time and date, as large as fits.
-- **Settings**: a 24-hour or 12-hour clock, also for the times on notes, and closing
-  the app.
+- **Weather**: the temperature now, the next hours and the next six days, for a town
+  that you choose. It is also next to the clock. Without a town there is no weather, and
+  the app never goes online.
+- **Settings**: a 24-hour or 12-hour clock, also for the times on notes, the town for the
+  weather, °C or °F, and closing the app.
 
 ![The home screen in portrait, with the clock, a drawn heart as the big note and four small notes, and in landscape, with the big note on the left](docs/home.png)
 
 ![Notes in portrait, with a drawn heart as the big note and four small notes below it, and in landscape, with a typed list on the left and six small notes on the right](docs/notes.png)
 
 ![A shopping list as the big note: in portrait on the home screen with five items, and in landscape in Notes with 20 items on two pages](docs/lists.png)
+
+![The home screen in portrait and landscape, with the temperature next to the clock](docs/home-weather.png)
+
+![The Weather app in portrait and landscape: the weather now, the next hours and six days](docs/weather.png)
 
 ![The settings and the clock](docs/settings-clock.png)
 
@@ -79,6 +86,36 @@ the window manager that shows it is paused.
 
 The clock shows the Kindle's own time, so set the time and the time zone there.
 
+## Weather
+
+**Keep Wi-Fi off until you know that system updates are blocked.** Once a Kindle is
+online, even briefly, it can update itself, and an update can remove the jailbreak.
+
+1. With Wi-Fi off, open Settings in the app and tap **Choose a town**. This doesn't go
+   online yet. If it warns about system updates, stop here and
+   [block them](https://kindlemodding.org/jailbreaking/post-jailbreak/disable-ota.html)
+   first.
+2. Without a warning, tap **Back**, close the app and connect the Kindle to your Wi-Fi
+   once, in its own settings. The app uses the networks that are saved there.
+3. Open **Choose a town** again, type a name or a postal code, tap **Search**, and pick
+   the town from the list. Searching is the first time that the app goes online.
+
+The warning means that the update programs `/usr/bin/otaupd` or `/usr/bin/otav3` are in
+place, which the usual ways to block updates rename. The app can't tell about other ways.
+
+The forecast is from [Open-Meteo](https://open-meteo.com) (CC BY 4.0), which is free for
+non-commercial use and needs no account. It gets the town's position, to within about a
+kilometer, over HTTPS. The town isn't in `log.txt`.
+
+A new forecast comes every four hours between 5:00 and 23:00. Wi-Fi is on only for that
+moment, and then goes back to how it was. Each forecast has every hour of a week, so the
+temperature stays right in between. If Wi-Fi doesn't work, the last forecast stays, with
+its time once it is more than 12 hours old, and the app tries again after 15 minutes, an
+hour and then every four hours. **Update** in Weather gets a new one at once.
+
+The town and the last forecast are in `scribble-board/weather.json`. **Change town** in
+Settings also has a button to turn the weather off.
+
 ## Notes
 
 **Draw**, **Type** and **List**, on the home screen or in Notes, start a new note, which
@@ -112,7 +149,7 @@ To remove the app, delete `extensions/scribble-board` and
 
 ## Build
 
-With Rust and `zip` installed:
+With Rust, `clang` and `zip` installed:
 
 ```sh
 ./build.sh
@@ -136,8 +173,9 @@ app on the home screen has to be light:
   can wait, such as the network, goes on a thread of its own, which hands over its result
   with `upgrade_in_event_loop`, as the power `Listener` in `src/main.rs` does.
 - **Update rarely.** While resting, the Kindle only wakes for a moment each minute to
-  draw the time. Use one of those wake-ups instead of adding more, and use Wi-Fi a few
-  times a day, not every minute. Weather, for example, is fine when it is hours old.
+  draw the time. Use one of those wake-ups instead of adding more, with
+  `Clock::set_errand`, and use Wi-Fi a few times a day, not every minute. Weather, for
+  example, is fine when it is hours old. `src/weather.rs` shows how.
 - **Show what is known.** Draw the last result at once, with its time, and replace it
   when a new one arrives.
 - **Only work on a change.** Keep pictures in the size they are shown in, within a fixed
@@ -152,6 +190,9 @@ battery is doing. Compare them before and after adding an app.
   - `src/board.rs`: what the buttons do
   - `src/notes.rs`: the saved notes
   - `src/clock.rs`: the time, and sleeping between minutes
+  - `src/weather.rs`: when to get the weather, and showing it
+  - `src/forecast.rs`: what the weather service says
+  - `src/wifi.rs`: going online for a moment
   - `src/settings.rs`: the settings
   - `src/power.rs`: sleeping and waking
   - `ui/`: the interface

@@ -17,6 +17,8 @@ use crate::{AppWindow, Screen};
 #[serde(default)]
 struct Values {
     twelve_hour: bool,
+    /// Until this is chosen, it depends on the town for the weather.
+    fahrenheit: Option<bool>,
 }
 
 pub struct Settings {
@@ -46,7 +48,27 @@ impl Settings {
 
     /// Changes the setting only once it is on disk.
     pub fn set_twelve_hour(&self, twelve_hour: bool) -> io::Result<()> {
-        let values = Values { twelve_hour };
+        self.save(Values { twelve_hour, ..self.values.get() })
+    }
+
+    /// Whether temperatures are shown in °F instead of °C.
+    pub fn fahrenheit(&self) -> bool {
+        self.values.get().fahrenheit.unwrap_or(false)
+    }
+
+    pub fn set_fahrenheit(&self, fahrenheit: bool) -> io::Result<()> {
+        self.save(Values { fahrenheit: Some(fahrenheit), ..self.values.get() })
+    }
+
+    /// Unless someone has chosen already.
+    pub fn suggest_fahrenheit(&self, fahrenheit: bool) -> io::Result<()> {
+        match self.values.get().fahrenheit {
+            Some(_) => Ok(()),
+            None => self.set_fahrenheit(fahrenheit),
+        }
+    }
+
+    fn save(&self, values: Values) -> io::Result<()> {
         if values != self.values.get() {
             write_file(&self.path, &serde_json::to_vec_pretty(&values)?)?;
             self.values.set(values);
@@ -67,6 +89,22 @@ pub fn connect(app: &AppWindow, panel: Rc<dyn Panel>, settings: Rc<Settings>) {
             panel.refresh();
         }
     });
+    app.set_fahrenheit(settings.fahrenheit());
+    app.on_choose_fahrenheit({
+        let (app, settings) = (app.as_weak(), settings.clone());
+        move |fahrenheit| {
+            let Some(app) = app.upgrade() else { return };
+            app.set_problem(match settings.set_fahrenheit(fahrenheit) {
+                Ok(()) => "".into(),
+                Err(error) => {
+                    log::error!("settings: can't save: {error}");
+                    format!("Couldn't save this setting: {error}").into()
+                }
+            });
+            app.set_fahrenheit(settings.fahrenheit());
+            app.invoke_update_weather();
+        }
+    });
     app.on_choose_twelve_hour({
         let app = app.as_weak();
         move |twelve_hour| {
@@ -80,6 +118,7 @@ pub fn connect(app: &AppWindow, panel: Rc<dyn Panel>, settings: Rc<Settings>) {
             });
             app.set_twelve_hour(settings.twelve_hour());
             app.invoke_update_clock();
+            app.invoke_update_weather();
         }
     });
 }
@@ -97,6 +136,14 @@ mod tests {
         assert!(!settings.twelve_hour(), "24 hours unless chosen");
         settings.set_twelve_hour(true).unwrap();
         assert!(Settings::open(&path).twelve_hour());
+
+        // The one setting leaves the other alone, and a guess doesn't change a choice.
+        settings.suggest_fahrenheit(true).unwrap();
+        assert!(settings.fahrenheit() && settings.twelve_hour());
+        settings.set_fahrenheit(false).unwrap();
+        settings.suggest_fahrenheit(true).unwrap();
+        let again = Settings::open(&path);
+        assert!(!again.fahrenheit() && again.twelve_hour());
 
         std::fs::write(&path, "{}").unwrap();
         assert!(!Settings::open(&path).twelve_hour());

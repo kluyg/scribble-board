@@ -1,7 +1,7 @@
 import { Keyboard } from "keyboard.slint";
-import { PushButton, IconButton, CheckBox, ClockTime } from "widgets.slint";
+import { PushButton, IconButton, CheckBox, ClockTime, WeatherIcon } from "widgets.slint";
 
-export enum Screen { home, clock, settings, board, typing, drawing }
+export enum Screen { home, clock, settings, board, typing, drawing, weather, town }
 export enum Tool { pen, marker, eraser }
 export enum Confirm { nothing, delete-note, quit }
 
@@ -19,6 +19,18 @@ export struct Card {
 export struct ListItem {
     text: string,
     done: bool,
+}
+
+// The weather now, in an hour or on a day. What doesn't apply is empty.
+export struct WeatherSlot {
+    // What to call the weather now, or the time or the day.
+    label: string,
+    icon: string,
+    temperature: string,
+    low: string,
+    high: string,
+    // Chance of rain or snow.
+    rain: string,
 }
 
 // Text in the largest of a few sizes at which all of it fits.
@@ -515,6 +527,329 @@ component TypingScreen inherits Rectangle {
     }
 }
 
+component WeatherScreen inherits Rectangle {
+    in property <length> unit;
+    in property <length> margin;
+    in property <bool> wide;
+    in property <string> town;
+    in property <WeatherSlot> now;
+    in property <[WeatherSlot]> hours;
+    in property <[WeatherSlot]> days;
+    in property <string> note;
+    in property <string> updated;
+    in property <string> status;
+    callback update();
+    callback go-home();
+
+    property <length> footer-y: root.height - root.margin - 52 * root.unit;
+    // Now and the next hours are on the left in landscape, and at the top in portrait.
+    property <length> left-width: root.wide ? root.width / 2 - root.margin : root.width - 2 * root.margin;
+    property <length> hours-y: root.margin + (root.wide ? 440 : 412) * root.unit;
+    property <length> days-x: root.wide ? root.margin + root.left-width + 50 * root.unit : root.margin;
+    property <length> days-y: root.wide ? root.margin + 10 * root.unit : root.hours-y + 212 * root.unit;
+    property <length> days-width: root.width - root.margin - root.days-x;
+    property <length> day-height: (root.footer-y - 20 * root.unit - root.days-y) / 6;
+
+    Text {
+        x: root.margin;
+        y: root.margin;
+        width: root.left-width;
+        height: 72 * root.unit;
+        text: root.town;
+        font-size: 42 * root.unit;
+        color: black;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.now.temperature == "": Text {
+        x: root.margin;
+        y: root.margin + 110 * root.unit;
+        text: root.note;
+        font-size: 42 * root.unit;
+        color: #444444;
+    }
+    if root.now.temperature != "": Rectangle {
+        x: root.margin;
+        y: root.margin + 90 * root.unit;
+        width: root.left-width;
+        height: 290 * root.unit;
+        WeatherIcon {
+            x: 0px;
+            y: 0px;
+            size: 200 * root.unit;
+            icon: root.now.icon;
+        }
+        Text {
+            x: 240 * root.unit;
+            y: 0px;
+            height: 200 * root.unit;
+            text: root.now.temperature;
+            font-size: 180 * root.unit;
+            color: black;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 0px;
+            y: 212 * root.unit;
+            text: root.now.label;
+            font-size: 42 * root.unit;
+            color: black;
+        }
+        Text {
+            x: 0px;
+            y: 266 * root.unit;
+            text: (root.now.high == "" ? "" : "High " + root.now.high + "   Low " + root.now.low)
+                + (root.now.rain == "" ? "" : "   Rain or snow " + root.now.rain);
+            font-size: 28 * root.unit;
+            color: black;
+        }
+    }
+    for hour[index] in root.hours: Rectangle {
+        x: root.margin + index * self.width;
+        y: root.hours-y;
+        width: root.left-width / 6;
+        height: 190 * root.unit;
+        Text {
+            y: 0px;
+            width: 100%;
+            text: hour.label;
+            font-size: 24 * root.unit;
+            color: black;
+            horizontal-alignment: center;
+        }
+        WeatherIcon {
+            y: 36 * root.unit;
+            size: 72 * root.unit;
+            icon: hour.icon;
+        }
+        Text {
+            y: 114 * root.unit;
+            width: 100%;
+            text: hour.temperature;
+            font-size: 34 * root.unit;
+            color: black;
+            horizontal-alignment: center;
+        }
+        Text {
+            y: 158 * root.unit;
+            width: 100%;
+            text: hour.rain;
+            font-size: 22 * root.unit;
+            color: #444444;
+            horizontal-alignment: center;
+        }
+    }
+    for day[index] in root.days: Rectangle {
+        x: root.days-x;
+        y: root.days-y + index * root.day-height;
+        width: root.days-width;
+        height: root.day-height;
+        Rectangle {
+            y: 0px;
+            height: 1px;
+            background: #aaaaaa;
+            visible: !root.wide || index > 0;
+        }
+        Text {
+            x: 0px;
+            height: 100%;
+            text: day.label;
+            font-size: 32 * root.unit;
+            color: black;
+            vertical-alignment: center;
+        }
+        WeatherIcon {
+            x: parent.width - 330 * root.unit;
+            size: min(66 * root.unit, parent.height - 14 * root.unit);
+            icon: day.icon;
+        }
+        Text {
+            x: 0px;
+            width: parent.width - 190 * root.unit;
+            height: 100%;
+            text: day.rain;
+            font-size: 24 * root.unit;
+            color: #444444;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 0px;
+            width: parent.width - 95 * root.unit;
+            height: 100%;
+            text: day.high;
+            font-size: 34 * root.unit;
+            color: black;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 0px;
+            width: parent.width;
+            height: 100%;
+            text: day.low;
+            font-size: 34 * root.unit;
+            color: #666666;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        x: root.margin;
+        y: root.footer-y;
+        width: update-button.x - root.margin - 12 * root.unit;
+        height: 52 * root.unit;
+        text: (root.status != "" ? root.status : root.updated) + "\nWeather data by Open-Meteo.com";
+        font-size: 18 * root.unit;
+        color: black;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    update-button := PushButton {
+        unit: root.unit;
+        x: root.width - root.margin - 244 * root.unit;
+        y: root.footer-y;
+        width: 122 * root.unit;
+        height: 52 * root.unit;
+        label: "Update";
+        tapped => { root.update(); }
+    }
+    PushButton {
+        unit: root.unit;
+        x: root.width - root.margin - self.width;
+        y: root.footer-y;
+        width: 110 * root.unit;
+        height: 52 * root.unit;
+        label: "Home";
+        tapped => { root.go-home(); }
+    }
+}
+
+component TownScreen inherits Rectangle {
+    in property <length> unit;
+    in property <length> margin;
+    in property <bool> wide;
+    in-out property <string> draft;
+    in property <[string]> towns;
+    // Chosen before, or empty.
+    in property <string> town;
+    in property <string> status;
+    in property <bool> updates-blocked;
+    callback key(string);
+    callback search(string);
+    callback pick(int);
+    callback remove();
+    callback back();
+
+    property <length> town-height: 62 * root.unit;
+    property <length> list-y: root.margin + 164 * root.unit;
+
+    Text {
+        x: root.margin;
+        y: root.margin;
+        height: 64 * root.unit;
+        text: "Town for the weather";
+        font-size: 36 * root.unit;
+        color: black;
+        vertical-alignment: center;
+    }
+    PushButton {
+        unit: root.unit;
+        x: root.width - root.margin - self.width;
+        y: root.margin;
+        width: 130 * root.unit;
+        height: 64 * root.unit;
+        label: "Back";
+        tapped => { root.back(); }
+    }
+    if root.town != "": PushButton {
+        unit: root.unit;
+        x: root.width - root.margin - 130 * root.unit - 12 * root.unit - self.width;
+        y: root.margin;
+        width: 210 * root.unit;
+        height: 64 * root.unit;
+        label: "Turn off weather";
+        tapped => { root.remove(); root.back(); }
+    }
+    Rectangle {
+        x: root.margin;
+        y: root.margin + 78 * root.unit;
+        width: root.width - 2 * root.margin - 192 * root.unit;
+        height: 72 * root.unit;
+        border-width: 2px;
+        border-color: black;
+        border-radius: 10 * root.unit;
+        clip: true;
+        if root.draft == "": Text {
+            x: 20 * root.unit;
+            height: 100%;
+            text: "Name or postal code";
+            font-size: 34 * root.unit;
+            color: #888888;
+            vertical-alignment: center;
+        }
+        input := TextInput {
+            x: 16 * root.unit;
+            width: parent.width - 2 * self.x;
+            height: 100%;
+            text <=> root.draft;
+            single-line: true;
+            font-size: 34 * root.unit;
+            color: black;
+            vertical-alignment: center;
+            text-cursor-width: 2 * root.unit;
+            selection-background-color: transparent;
+            selection-foreground-color: black;
+            accepted => { root.search(root.draft); }
+            init => { self.focus(); }
+        }
+    }
+    PushButton {
+        unit: root.unit;
+        x: root.width - root.margin - self.width;
+        y: root.margin + 78 * root.unit;
+        width: 180 * root.unit;
+        height: 72 * root.unit;
+        font-size: 28 * root.unit;
+        active: true;
+        label: "Search";
+        tapped => { root.search(root.draft); }
+    }
+    for name[index] in root.towns: PushButton {
+        unit: root.unit;
+        x: root.margin;
+        y: root.list-y + index * (root.town-height + 10 * root.unit);
+        width: root.width - 2 * root.margin;
+        height: root.town-height;
+        font-size: 28 * root.unit;
+        label: name;
+        tapped => { root.pick(index); }
+    }
+    if root.towns.length == 0: Text {
+        x: root.margin;
+        y: root.list-y + 10 * root.unit;
+        width: root.width - 2 * root.margin;
+        text: root.status != "" ? root.status
+            : "This turns on the Kindle's Wi-Fi for a moment, now and about five times a day, with a network that is saved on the Kindle. The town is only sent to the weather service, Open-Meteo."
+            + (root.updates-blocked ? "" : "\n\nCareful: system updates don't seem to be blocked on this Kindle. Once it is online it can update itself, and that can remove the jailbreak and this app. Block updates first.");
+        font-size: 26 * root.unit;
+        color: black;
+        wrap: word-wrap;
+    }
+    Keyboard {
+        unit: root.unit;
+        x: root.margin;
+        y: root.height - root.margin - self.height;
+        width: root.width - 2 * root.margin;
+        height: (root.wide ? 290 : 330) * root.unit;
+        key(text) => {
+            input.clear-selection();
+            root.key(text);
+        }
+        init => { self.shift = true; }
+    }
+}
+
 export component AppWindow inherits Window {
     // The backend works in panel pixels, so sizes are multiples of this unit.
     // At 2px the layout fits the Scribe's 1860 x 2480 screen.
@@ -528,6 +863,22 @@ export component AppWindow inherits Window {
     in property <string> clock-weekday;
     in property <string> clock-date;
     in property <bool> twelve-hour;
+    in property <bool> fahrenheit;
+    // For the weather, or empty without.
+    in property <string> town;
+    // Without a forecast for now it has no temperature.
+    in property <WeatherSlot> weather-now;
+    in property <[WeatherSlot]> weather-hours;
+    in property <[WeatherSlot]> weather-days;
+    // Says so if the forecast is old or missing.
+    in property <string> weather-note;
+    in property <string> weather-updated;
+    // What is going on or went wrong, in the app.
+    in property <string> weather-status;
+    in-out property <string> town-draft;
+    in property <[string]> towns;
+    in property <string> town-status;
+    in property <bool> updates-blocked;
     // The Kindle suspends between minutes, and only the power button is sure to end that.
     in property <bool> clock-resting;
     // The note opened last. Without any notes its id is empty.
@@ -576,6 +927,16 @@ export component AppWindow inherits Window {
     // Save what is open and go home, as nobody is there.
     callback put-away();
     callback choose-twelve-hour(bool);
+    callback choose-fahrenheit(bool);
+    callback open-weather();
+    callback choose-town();
+    callback search-town(string);
+    callback pick-town(/* index */ int);
+    callback remove-town();
+    // Get a new forecast.
+    callback update-forecast();
+    // After a change of how to show it.
+    callback update-weather();
     callback new-typed();
     callback new-drawn();
     callback new-list();
@@ -614,7 +975,9 @@ export component AppWindow inherits Window {
     // the same with fewer notes, to make room for the clock: at the top in portrait,
     // above the small notes in landscape.
     property <bool> home: root.screen == Screen.home;
-    property <length> clock-band: (root.wide ? 184 : 190) * root.unit;
+    // In landscape the weather gets a row of its own below the date.
+    property <bool> has-weather: root.town != "";
+    property <length> clock-band: (!root.wide ? 190 : root.has-weather ? 268 : 184) * root.unit;
     property <length> small-strip: 42 * root.unit;
     property <length> big-y: root.margin + (root.home && !root.wide ? root.clock-band + root.gap : 0px);
     property <length> big-width: root.wide ? root.width * 2 / 3 - root.margin : root.width - 2 * root.margin;
@@ -661,7 +1024,7 @@ export component AppWindow inherits Window {
             y: root.margin;
             width: root.wide ? root.side-width : root.big-width;
             height: root.clock-band;
-            ClockTime {
+            home-time := ClockTime {
                 x: 0px;
                 // The digits themselves are 0.7 times as high as the font size.
                 y: root.wide ? -0.15 * self.size : (parent.height - self.height) / 2;
@@ -672,21 +1035,75 @@ export component AppWindow inherits Window {
             }
             if !root.wide: Text {
                 x: parent.width - self.width;
-                height: 100%;
+                y: root.has-weather ? parent.height - self.height : 0px;
+                height: root.has-weather ? 82 * root.unit : parent.height;
                 text: root.clock-weekday + "\n" + root.clock-date;
-                font-size: 46 * root.unit;
+                font-size: (root.has-weather ? 34 : 46) * root.unit;
                 color: black;
                 horizontal-alignment: right;
                 vertical-alignment: center;
             }
             if root.wide: Text {
                 x: 0px;
-                y: parent.height - self.height - 8 * root.unit;
+                y: 176 * root.unit - self.height;
                 text: root.clock-weekday + ", " + root.clock-date;
                 font-size: 31 * root.unit;
                 color: black;
             }
             TouchArea { clicked => { root.open-clock(); } }
+            if root.has-weather: Rectangle {
+                // Next to the digits in portrait, where the date is below it.
+                x: root.wide ? 0px : home-time.width + 12 * root.unit;
+                y: root.wide ? 184 * root.unit : 0px;
+                width: parent.width - self.x;
+                height: root.wide ? 76 * root.unit : 106 * root.unit;
+                property <bool> known: root.weather-now.temperature != "";
+                property <length> icon-size: (root.wide ? 76 : 88) * root.unit;
+                property <bool> old: root.weather-note != "";
+                if self.known: WeatherIcon {
+                    x: root.wide ? 0px : home-temperature.x - self.width - 12 * root.unit;
+                    y: 0px;
+                    size: parent.icon-size;
+                    icon: root.weather-now.icon;
+                }
+                home-temperature := Text {
+                    x: root.wide ? parent.icon-size + 14 * root.unit : parent.width - self.width;
+                    y: 0px;
+                    height: parent.icon-size;
+                    text: root.weather-now.temperature;
+                    font-size: (root.wide ? 66 : 76) * root.unit;
+                    color: black;
+                    vertical-alignment: center;
+                }
+                if root.wide && self.known: Text {
+                    x: parent.width - self.width;
+                    height: 100%;
+                    text: parent.old ? root.weather-note : "High " + root.weather-now.high + "\nLow " + root.weather-now.low;
+                    width: min(self.preferred-width, parent.width - home-temperature.x - home-temperature.width - 12 * root.unit);
+                    font-size: (parent.old ? 18 : 26) * root.unit;
+                    color: black;
+                    wrap: word-wrap;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                if !root.wide && self.known && self.old: Text {
+                    x: parent.width - self.width;
+                    y: parent.icon-size - 2 * root.unit;
+                    text: root.weather-note;
+                    font-size: 16 * root.unit;
+                    color: black;
+                }
+                if !self.known: Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.weather-note;
+                    font-size: 26 * root.unit;
+                    color: #444444;
+                    horizontal-alignment: root.wide ? left : right;
+                    vertical-alignment: center;
+                }
+                TouchArea { clicked => { root.open-weather(); } }
+            }
         }
 
         if root.big-card.id != "": NoteCard {
@@ -856,6 +1273,37 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.screen == Screen.weather: WeatherScreen {
+        unit: root.unit;
+        margin: root.margin;
+        wide: root.wide;
+        town: root.town;
+        now: root.weather-now;
+        hours: root.weather-hours;
+        days: root.weather-days;
+        note: root.weather-note;
+        updated: root.weather-updated;
+        status: root.weather-status;
+        update => { root.update-forecast(); }
+        go-home => { root.go-home(); }
+    }
+
+    if root.screen == Screen.town: TownScreen {
+        unit: root.unit;
+        margin: root.margin;
+        wide: root.wide;
+        draft <=> root.town-draft;
+        towns: root.towns;
+        town: root.town;
+        status: root.town-status;
+        updates-blocked: root.updates-blocked;
+        key(text) => { root.key(text); }
+        search(name) => { root.search-town(name); }
+        pick(index) => { root.pick-town(index); }
+        remove => { root.remove-town(); }
+        back => { root.open-settings(); }
+    }
+
     if root.screen == Screen.settings: Rectangle {
         Text {
             x: root.margin;
@@ -893,10 +1341,45 @@ export component AppWindow inherits Window {
             font-size: 22 * root.unit;
             color: #444444;
         }
+        Text {
+            x: root.margin;
+            y: root.margin + root.header + 260 * root.unit;
+            width: parent.width - 2 * root.margin;
+            text: root.has-weather ? "Weather for " + root.town : "Weather";
+            font-size: 30 * root.unit;
+            color: black;
+            overflow: elide;
+        }
         if !root.asleep: PushButton {
             unit: root.unit;
             x: root.margin;
-            y: root.margin + root.header + 290 * root.unit;
+            y: root.margin + root.header + 310 * root.unit;
+            width: 420 * root.unit;
+            height: 90 * root.unit;
+            font-size: 30 * root.unit;
+            label: root.has-weather ? "Change town" : "Choose a town";
+            tapped => { root.choose-town(); }
+        }
+        if root.has-weather: Rectangle {
+            x: root.margin + 444 * root.unit;
+            y: root.margin + root.header + 310 * root.unit;
+            width: 420 * root.unit;
+            height: 90 * root.unit;
+            for name[index] in ["°C", "°F"]: PushButton {
+                unit: root.unit;
+                x: index * (self.width + 24 * root.unit);
+                width: 198 * root.unit;
+                height: parent.height;
+                font-size: 30 * root.unit;
+                label: name;
+                active: root.fahrenheit == (index == 1);
+                tapped => { root.choose-fahrenheit(index == 1); }
+            }
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.margin;
+            y: root.margin + root.header + 480 * root.unit;
             width: 420 * root.unit;
             height: 90 * root.unit;
             font-size: 30 * root.unit;

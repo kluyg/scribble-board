@@ -8,6 +8,8 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 
+use crate::lipc;
+
 const POWERD: &str = "com.lab126.powerd";
 const BATTERY: &str = "/sys/class/power_supply/bd71827_bat/capacity";
 
@@ -69,23 +71,14 @@ impl Drop for Listener {
 }
 
 fn set(property: &str, value: &str) -> bool {
-    let result = Command::new("lipc-set-prop")
-        .args(["-i", POWERD, property, value])
-        .stdin(Stdio::null())
-        .status();
-    let ok = result.as_ref().is_ok_and(|status| status.success());
-    if !ok {
-        log::warn!("power: setting {property} failed: {result:?}");
-    }
-    ok
+    lipc::set(POWERD, property, value)
 }
 
 /// Whether powerd is asleep or awake right now, if it says.
 pub fn state() -> Option<PowerEvent> {
-    let output = Command::new("lipc-get-prop").args([POWERD, "state"]).output().ok()?;
-    let state = String::from_utf8_lossy(&output.stdout).into_owned();
+    let state = lipc::get(POWERD, "state")?;
     let event = PowerEvent::from_state(&state);
-    log::info!("power: state {:?}, {event:?}", state.trim());
+    log::info!("power: state {state:?}, {event:?}");
     event
 }
 
@@ -108,8 +101,7 @@ pub fn prevent_sleep(on: bool) -> bool {
 
 /// Brightness of the front light, if powerd says.
 pub fn front_light() -> Option<u32> {
-    let output = Command::new("lipc-get-prop").args([POWERD, "flIntensity"]).output().ok()?;
-    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    lipc::get(POWERD, "flIntensity")?.parse().ok()
 }
 
 pub fn set_front_light(intensity: u32) {

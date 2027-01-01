@@ -2,10 +2,14 @@
 
 pub mod board;
 pub mod clock;
+pub mod forecast;
+mod lipc;
 pub mod notes;
 pub mod power;
 pub mod settings;
 pub mod time;
+pub mod weather;
+pub mod wifi;
 
 use slint::ComponentHandle;
 use slint::platform::WindowEvent;
