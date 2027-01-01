@@ -15,7 +15,7 @@ struct ScanScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             if canCancel { Button("Cancel") { dismiss() }.frame(minHeight: 44) }
             Text("Point at the code on the board").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Text("On the Kindle, open Settings and tap Add a phone.").foregroundStyle(.white.opacity(0.8))
+            Text("On the Kindle, open Settings and tap Add a phone, or Phones if there is one already.").foregroundStyle(.white.opacity(0.8))
             finder.aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity).padding(.vertical, 14)
             Text(
                 isWrong
