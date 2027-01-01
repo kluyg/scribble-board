@@ -96,7 +96,7 @@ impl Finger<'_> {
     }
     /// The button in Settings that closes the app.
     fn close_app(&self) {
-        self.tap(200.0, 430.0);
+        self.tap(200.0, 620.0);
     }
     /// In Settings, below the title.
     fn time_format(&self, twelve_hour: bool) {

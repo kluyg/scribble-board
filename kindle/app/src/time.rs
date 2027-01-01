@@ -28,6 +28,15 @@ impl Local {
         self.0.tm_min
     }
 
+    pub fn hour(&self) -> i32 {
+        self.0.tm_hour
+    }
+
+    /// The same for two times on the same day.
+    pub fn day(&self) -> (i32, i32) {
+        (self.0.tm_year, self.0.tm_yday)
+    }
+
     /// Like "18:05" and "", or "6:05" and "PM".
     pub fn clock(&self, twelve_hour: bool) -> (String, &'static str) {
         let (hour, minute) = (self.0.tm_hour, self.0.tm_min);

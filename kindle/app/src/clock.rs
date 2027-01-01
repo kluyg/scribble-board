@@ -6,7 +6,7 @@
 //! that, because it stays awake for about a minute each time. So powerd is told to
 //! keep out, and the power button is handled here.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,7 +22,7 @@ use crate::{AppWindow, Screen};
 fn idle_limit(screen: Screen) -> Duration {
     Duration::from_secs(match screen {
         Screen::Home | Screen::Clock => 60,
-        Screen::Board | Screen::Settings => 2 * 60,
+        Screen::Board | Screen::Settings | Screen::Weather | Screen::Town => 2 * 60,
         Screen::Typing | Screen::Drawing => 5 * 60,
     })
 }
@@ -38,6 +38,8 @@ const SAME_PRESS: Duration = Duration::from_millis(1500);
 const HEAR_BUTTON: Duration = Duration::from_millis(500);
 /// Too close to the next minute to suspend.
 const TOO_SHORT: Duration = Duration::from_secs(4);
+/// How often to look whether the errand is done.
+const ERRAND_CHECK: Duration = Duration::from_secs(1);
 /// Kindles refuse to suspend now and then, mostly just after waking up. Then try
 /// again, but only this often each minute.
 const MAX_FAILURES: u32 = 4;
@@ -85,6 +87,8 @@ pub struct Clock {
     /// Attempts to suspend that didn't last, this minute.
     failures: Cell<u32>,
     counts: Counts,
+    /// Something else to do at each look at the time. See [`Clock::set_errand`].
+    errand: RefCell<Option<Box<dyn Fn() -> bool>>>,
     /// Whether anything was logged since the clock was started.
     logged: Cell<bool>,
 }
@@ -110,6 +114,7 @@ impl Clock {
             alarm: Cell::new(None),
             failures: Cell::new(0),
             counts: Counts::default(),
+            errand: RefCell::new(None),
             logged: Cell::new(false),
         });
         macro_rules! on {
@@ -148,6 +153,13 @@ impl Clock {
 
     pub fn is_resting(&self) -> bool {
         self.resting.get()
+    }
+
+    /// Call this whenever the Kindle is awake anyway: every few seconds while in use, and
+    /// each minute while resting. As long as it returns `true`, the Kindle isn't suspended.
+    /// It has to return at once, and may not keep the Kindle awake for long.
+    pub fn set_errand(&self, errand: impl Fn() -> bool + 'static) {
+        *self.errand.borrow_mut() = Some(Box::new(errand));
     }
 
     /// Keep the time right from now on, and take over from powerd.
@@ -255,6 +267,7 @@ impl Clock {
 
     fn tick(self: &Rc<Self>) {
         self.show_time();
+        let busy = self.errand.borrow().as_ref().is_some_and(|errand| errand());
         if !self.resting.get() {
             if self.held.get() && self.machine.idle_time() >= idle_limit(self.app().get_screen()) {
                 return self.rest();
@@ -265,6 +278,9 @@ impl Clock {
         let unsettled = self.settled.get().and_then(|then| then.checked_duration_since(self.machine.uptime()));
         if let Some(wait) = unsettled.filter(|wait| !wait.is_zero()) {
             return self.wait(wait);
+        }
+        if busy {
+            return self.wait(ERRAND_CHECK);
         }
         let left = until_next_minute(self.machine.now());
         if left < TOO_SHORT || self.failures.get() >= MAX_FAILURES {

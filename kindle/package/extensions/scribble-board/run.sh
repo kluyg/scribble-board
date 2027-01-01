@@ -38,6 +38,12 @@ wait_for_koreader() {
     sleep 5
 }
 
+# Service, property and what it was before the app was started, if known.
+wifi_back() {
+    [ -n "$3" ] && [ "$(lipc-get-prop "$1" "$2" 2>/dev/null)" != "$3" ] &&
+        lipc-set-prop -i "$1" "$2" "$3" 2>/dev/null
+}
+
 restore() {
     trap - EXIT INT TERM HUP
     [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null
@@ -47,6 +53,9 @@ restore() {
     lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 2>/dev/null
     [ -n "$CRASHED" ] && [ -n "$LIGHT" ] &&
         lipc-set-prop -i com.lab126.powerd flIntensity "$LIGHT" 2>/dev/null
+    # Wi-Fi is only on while the app gets the weather. It may have been closed then.
+    wifi_back com.lab126.wifid enable "$WIFI"
+    wifi_back com.lab126.cmd wirelessEnable "$WIRELESS"
     [ -n "$STATUSBAR" ] && start statusbar >/dev/null 2>&1
     lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
@@ -116,6 +125,9 @@ fi
 killall -STOP awesome volumd 2>/dev/null
 
 LIGHT=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null)
+WIFI=$(lipc-get-prop com.lab126.wifid enable 2>/dev/null)
+WIRELESS=$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)
+say "Wi-Fi: ${WIFI:-no answer}, wireless: ${WIRELESS:-no answer}"
 CRASHED=yes
 say "starting the app"
 "$APP" >>"$LOG" 2>&1 &

@@ -1,6 +1,6 @@
 # scribble-board
 
-A shared notes board and a clock for the fridge or the kitchen counter, on a
+A shared notes board, a clock and the weather for the fridge or the kitchen counter, on a
 jailbroken 2022 Kindle Scribe. See [kindle/](kindle/README.md) for how to install and build it.
 
 ![The home screen in portrait and landscape, with the clock, a drawn heart as the big note and four small notes](kindle/docs/home.png)

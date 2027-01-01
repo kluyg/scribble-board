@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use scribble_board::board::Board;
@@ -8,6 +9,8 @@ use scribble_board::clock::{Clock, Machine};
 use scribble_board::notes::Store;
 use scribble_board::power::{self, Listener, PowerEvent};
 use scribble_board::settings::{self, Settings};
+use scribble_board::weather::Weather;
+use scribble_board::wifi::Wifi;
 use scribble_board::{AppWindow, Screen, connect_keyboard};
 use slint::{ComponentHandle, Timer, TimerMode};
 use slint_backend_kindle::KindleBackend;
@@ -107,8 +110,17 @@ fn main() -> Result<(), slint::PlatformError> {
     connect_keyboard(&app);
     let board = Board::new(&app, backend.clone(), store, settings.clone());
     settings::connect(&app, backend.clone(), settings.clone());
-    let scribe = Scribe { backend: backend.clone(), light: Cell::new(None) };
-    let clock = Clock::new(&app, backend.clone(), Rc::new(scribe), settings);
+    let scribe = Rc::new(Scribe { backend: backend.clone(), light: Cell::new(None) });
+    let clock = Clock::new(&app, backend.clone(), scribe.clone(), settings.clone());
+    let weather = Weather::new(
+        &app,
+        backend.clone(),
+        scribe,
+        settings,
+        Arc::new(Wifi),
+        notes.with_file_name("weather.json"),
+    );
+    clock.set_errand(move || weather.tick());
     show_battery(&app);
     clock.start();
 
@@ -151,7 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             let limit = match app.get_screen() {
                 Screen::Typing | Screen::Drawing => IDLE_IN_NOTE,
-                Screen::Home | Screen::Board | Screen::Clock | Screen::Settings => IDLE,
+                _ => IDLE,
             };
             if backend.idle_time() < limit {
                 power::stay_awake();
