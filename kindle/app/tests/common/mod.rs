@@ -131,6 +131,7 @@ pub struct FakeMachine {
     pub can_hold: Cell<bool>,
     pub dimmed: Cell<bool>,
     pub hears: Cell<bool>,
+    pub plugged_in: Cell<bool>,
     /// Asked for, but not done yet.
     pub suspend: Cell<Option<Duration>>,
 }
@@ -146,6 +147,7 @@ impl FakeMachine {
             can_hold: Cell::new(true),
             dimmed: Cell::new(false),
             hears: Cell::new(true),
+            plugged_in: Cell::new(false),
             suspend: Cell::new(None),
         }
     }
@@ -176,5 +178,8 @@ impl Machine for FakeMachine {
     }
     fn battery(&self) -> Option<u8> {
         Some(43)
+    }
+    fn plugged_in(&self) -> bool {
+        self.plugged_in.get()
     }
 }

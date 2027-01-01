@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use scribble_board::clock::{Clock, Machine};
 use scribble_board::notes::Store;
 use scribble_board::power::{self, Listener, PowerEvent};
 use scribble_board::settings::{self, Settings};
+use scribble_board::watchdog;
 use scribble_board::weather::Weather;
 use scribble_board::wifi::Wifi;
 use scribble_board::{AppWindow, Screen, connect_keyboard};
@@ -37,7 +39,9 @@ impl log::Log for StderrLog {
     }
     fn log(&self, record: &log::Record) {
         if self.enabled(record.metadata()) {
-            eprintln!("{} {}", record.level(), record.args());
+            // Not `eprintln`, which ends the app if the log can't be written, as when a
+            // computer has the drive.
+            let _ = writeln!(std::io::stderr(), "{} {}", record.level(), record.args());
         }
     }
     fn flush(&self) {}
@@ -47,6 +51,7 @@ struct Scribe {
     backend: Rc<KindleBackend>,
     /// To put back when the app stops resting.
     light: Cell<Option<u32>>,
+    plugged_in: Cell<bool>,
 }
 
 impl Machine for Scribe {
@@ -85,6 +90,13 @@ impl Machine for Scribe {
     fn battery(&self) -> Option<u8> {
         power::battery_percent()
     }
+    fn plugged_in(&self) -> bool {
+        let plugged_in = power::plugged_in();
+        if self.plugged_in.replace(plugged_in) != plugged_in {
+            log::info!("power: {}", power::cable_state());
+        }
+        plugged_in
+    }
 }
 
 fn show_battery(app: &AppWindow) {
@@ -110,7 +122,11 @@ fn main() -> Result<(), slint::PlatformError> {
     connect_keyboard(&app);
     let board = Board::new(&app, backend.clone(), store, settings.clone());
     settings::connect(&app, backend.clone(), settings.clone());
-    let scribe = Rc::new(Scribe { backend: backend.clone(), light: Cell::new(None) });
+    let scribe = Rc::new(Scribe {
+        backend: backend.clone(),
+        light: Cell::new(None),
+        plugged_in: Cell::new(false),
+    });
     let clock = Clock::new(&app, backend.clone(), scribe.clone(), settings.clone());
     let weather = Weather::new(
         &app,
@@ -130,7 +146,11 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     backend.on_power_key({
         let clock = clock.clone();
-        move |pressed| clock.power_button(pressed)
+        let board = board.clone();
+        move |pressed| {
+            clock.power_button(pressed);
+            board.power_button(pressed);
+        }
     });
 
     app.on_quit(|| {
@@ -195,6 +215,13 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
+
+    watchdog::watch(
+        watchdog::EVERY,
+        watchdog::LIMIT,
+        |answer| slint::invoke_from_event_loop(answer).is_ok(),
+        watchdog::give_up,
+    );
 
     let result = app.run();
     clock.stop();

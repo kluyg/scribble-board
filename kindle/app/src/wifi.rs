@@ -6,11 +6,13 @@ use std::sync::OnceLock;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::lipc;
+use crate::lipc::{self, Service};
 use crate::weather::{Internet, Trouble};
 
-const CMD: &str = "com.lab126.cmd";
-const WIFID: &str = "com.lab126.wifid";
+/// Turning Wi-Fi on may take a while, and only this thread waits for it.
+const PATIENCE: Duration = Duration::from_secs(20);
+const CMD: &Service = &Service { name: "com.lab126.cmd", patience: PATIENCE };
+const WIFID: &Service = &Service { name: "com.lab126.wifid", patience: PATIENCE };
 
 /// Connecting usually takes a few seconds.
 const CONNECT: Duration = Duration::from_secs(35);
@@ -53,7 +55,7 @@ impl Internet for Wifi {
     }
 }
 
-fn is_on(service: &str, property: &str) -> bool {
+fn is_on(service: &Service, property: &str) -> bool {
     lipc::get(service, property).as_deref() == Some("1")
 }
 

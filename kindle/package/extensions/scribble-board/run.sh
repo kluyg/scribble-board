@@ -38,10 +38,23 @@ wait_for_koreader() {
     sleep 5
 }
 
+# Runs a command for at most 5 seconds. A Kindle service that hangs must not keep the
+# rest from being restored.
+briefly() {
+    "$@" 2>/dev/null &
+    command_pid=$!
+    (sleep 5; kill "$command_pid") >/dev/null 2>&1 &
+    limit_pid=$!
+    wait "$command_pid" 2>/dev/null
+    result=$?
+    kill "$limit_pid" 2>/dev/null
+    return "$result"
+}
+
 # Service, property and what it was before the app was started, if known.
 wifi_back() {
-    [ -n "$3" ] && [ "$(lipc-get-prop "$1" "$2" 2>/dev/null)" != "$3" ] &&
-        lipc-set-prop -i "$1" "$2" "$3" 2>/dev/null
+    [ -n "$3" ] && [ "$(briefly lipc-get-prop "$1" "$2")" != "$3" ] &&
+        briefly lipc-set-prop -i "$1" "$2" "$3"
 }
 
 restore() {
@@ -50,15 +63,15 @@ restore() {
     killall -CONT volumd awesome 2>/dev/null
     # The app changes these while it is open. If it crashed, they are still
     # changed.
-    lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 2>/dev/null
+    briefly lipc-set-prop -i com.lab126.powerd preventScreenSaver 0
     [ -n "$CRASHED" ] && [ -n "$LIGHT" ] &&
-        lipc-set-prop -i com.lab126.powerd flIntensity "$LIGHT" 2>/dev/null
+        briefly lipc-set-prop -i com.lab126.powerd flIntensity "$LIGHT"
     # Wi-Fi is only on while the app gets the weather. It may have been closed then.
     wifi_back com.lab126.wifid enable "$WIFI"
     wifi_back com.lab126.cmd wirelessEnable "$WIRELESS"
-    [ -n "$STATUSBAR" ] && start statusbar >/dev/null 2>&1
-    lipc-set-prop com.lab126.pillow disableEnablePillow enable 2>/dev/null
-    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home 2>/dev/null
+    [ -n "$STATUSBAR" ] && briefly start statusbar >/dev/null
+    briefly lipc-set-prop com.lab126.pillow disableEnablePillow enable
+    briefly lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
     say "Kindle interface restored"
 }
 
@@ -68,6 +81,8 @@ pidof scribble-board >/dev/null 2>&1 && exit 0
 if [ "$1" = "--after-koreader" ]; then
     wait_for_koreader
 else
+    # What happened last time, such as before the Kindle had to be restarted.
+    [ -f "$LOG" ] && mv -f "$LOG" "$DIR/log-previous.txt"
     {
         date
         echo "firmware: $(cat /etc/prettyversion.txt 2>/dev/null)"
@@ -130,7 +145,8 @@ WIRELESS=$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)
 say "Wi-Fi: ${WIFI:-no answer}, wireless: ${WIRELESS:-no answer}"
 CRASHED=yes
 say "starting the app"
-"$APP" >>"$LOG" 2>&1 &
+# If the app hangs, it asks this script to end it.
+SCRIBBLE_BOARD_LAUNCHER=$$ "$APP" >>"$LOG" 2>&1 &
 APP_PID=$!
 
 wait "$APP_PID"

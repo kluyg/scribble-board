@@ -2,7 +2,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use scribble_board::power::{self, Listener, PowerEvent};
 use scribble_board::testing::TempDir;
@@ -45,4 +45,12 @@ fn talks_to_powerd() {
         "-i com.lab126.powerd powerButton 1\n-i com.lab126.powerd touchScreenSaverTimeout 1\n\
          -i com.lab126.powerd preventScreenSaver 1\n-i com.lab126.powerd flIntensity 0\n"
     );
+
+    // A powerd that hangs doesn't take the app with it.
+    tool("lipc-get-prop", "exec sleep 60");
+    tool("lipc-set-prop", "exec sleep 60");
+    let start = Instant::now();
+    assert!(!power::prevent_sleep(true));
+    assert_eq!(power::front_light(), None);
+    assert!(start.elapsed() < Duration::from_secs(10));
 }

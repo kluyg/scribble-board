@@ -151,6 +151,18 @@ fn keeps_time() {
     kindle.run(minutes(10), Sleep::Disturbed);
     assert!(clock.is_resting());
 
+    // Never suspends with a cable in, nor just after that.
+    machine.plugged_in.set(true);
+    kindle.run(minutes(1), Sleep::Sound);
+    let before = kindle.suspended.get();
+    kindle.run(minutes(5), Sleep::Sound);
+    machine.plugged_in.set(false);
+    kindle.run(Duration::from_secs(10), Sleep::Sound);
+    assert_eq!(kindle.suspended_since(before), Duration::ZERO);
+    kindle.run(minutes(5), Sleep::Sound);
+    assert!(kindle.suspended_since(before) > minutes(4));
+    assert!(clock.is_resting());
+
     // The power button wakes it. Letting go of it does nothing.
     kindle.run(minutes(1), Sleep::Sound);
     while machine.suspend.get().is_none() {

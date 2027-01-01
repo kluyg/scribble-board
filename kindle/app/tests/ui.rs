@@ -458,6 +458,22 @@ fn using_the_board() {
     app.invoke_power_changed(false);
     assert!(!panel.asleep.get() && !app.get_asleep());
     assert_eq!(app.get_screen(), Screen::Home);
+
+    // If the message about waking up never comes, the power button still wakes it. The
+    // press that put it to sleep, and letting go of it, don't.
+    board.power_button(true);
+    app.invoke_power_changed(true);
+    board.power_button(false);
+    awake.set(awake.get() + Duration::from_secs(5));
+    slint::platform::update_timers_and_animations();
+    assert!(app.get_asleep());
+    board.power_button(true);
+    awake.set(awake.get() + Duration::from_secs(2));
+    slint::platform::update_timers_and_animations();
+    assert!(app.get_asleep(), "the Kindle gets time to say so itself");
+    awake.set(awake.get() + Duration::from_secs(2));
+    slint::platform::update_timers_and_animations();
+    assert!(!panel.asleep.get() && !app.get_asleep());
     finger.home_all_notes();
 
     // A save that fails keeps the note open instead of losing it.

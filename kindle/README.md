@@ -59,7 +59,8 @@ In KOReader's file browser, open the `documents` folder, hold your finger on
 because KOReader takes touch and the pen for itself.
 
 **Close Scribble Board** in Settings brings the Kindle's own screen back. If the app
-freezes, hold the power button until the Kindle restarts.
+hangs for about a minute, it is closed the same way, and `log.txt` says what it hung in. If
+even that doesn't work, hold the power button until the Kindle restarts.
 
 ## Sleep
 
@@ -79,6 +80,9 @@ each wake-up. So the app tells it to keep out (`preventScreenSaver`), sets the w
 alarm and suspends the Kindle itself. If the Kindle refuses to suspend, it stays awake:
 that costs battery, but the time stays right. `log.txt` gets a line every hour with the
 battery level and how often suspending worked.
+
+While the Kindle charges, and for 20 seconds after the cable is pulled out, it isn't
+suspended.
 
 If the power manager doesn't keep out, it puts the Kindle to sleep by itself. Then the
 notes stay on the screen, without a clock. The Kindle's sleep screen stays away because
@@ -139,8 +143,8 @@ black-and-white `.png` with the same name. The file `last-opened` says which not
 the big one. To reach them by USB, close the app
 first. While it is open, USB only charges.
 
-Each start writes a new `extensions/scribble-board/log.txt`, which never contains
-what notes say.
+Each start writes a new `extensions/scribble-board/log.txt`, and keeps the one from before
+as `log-previous.txt`. They never contain what notes say.
 
 The settings are in `scribble-board/settings.json`.
 
@@ -195,6 +199,7 @@ battery is doing. Compare them before and after adding an app.
   - `src/wifi.rs`: going online for a moment
   - `src/settings.rs`: the settings
   - `src/power.rs`: sleeping and waking
+  - `src/watchdog.rs`: closes the app if it hangs
   - `ui/`: the interface
 - `vendor/slint-backend-kindle/`: the Kindle screen, touch and pen code. See its
   [list of changes](vendor/slint-backend-kindle/CHANGES.md).
