@@ -137,10 +137,11 @@ public struct Board: Codable, Sendable {
         notes[id] = version
     }
 
-    public mutating func toggle(_ id: String, item index: Int, now: Date = .now) {
+    /// Does nothing if another item is there by now.
+    public mutating func toggle(_ id: String, item index: Int, text: String? = nil, now: Date = .now) {
         change(id, now: now) { version in
             var items = version.note.items
-            guard items.indices.contains(index) else { return }
+            guard items.indices.contains(index), text == nil || items[index].text == text else { return }
             items[index].done.toggle()
             version.note.content = .list(items)
         }
@@ -267,6 +268,14 @@ public struct Board: Codable, Sendable {
         isGone = false
         return news
     }
+
+    #if DEBUG
+    mutating func place(_ version: Version, rev: Int, fromPhone: Bool) {
+        let id = version.note.id
+        notes[id] = version
+        records[id] = Known(rev: rev, base: version, fromPhone: fromPhone, onBoard: fromPhone ? nil : version)
+    }
+    #endif
 
     private mutating func receive(_ id: String, rev: Int, data: Data?, pictures: Pictures) throws {
         let here = notes[id]

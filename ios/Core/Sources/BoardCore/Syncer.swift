@@ -21,10 +21,16 @@ public actor Syncer {
     private let store: Store
     private let makeSeal: @Sendable (Pairing) -> Seal
     private let send: Send
+    private let patience: TimeInterval
     private var running: Task<Void, Error>?
 
-    public init(store: Store, makeSeal: @escaping @Sendable (Pairing) -> Seal, send: @escaping Send) {
+    /// Each answer has to come within `patience` seconds.
+    public init(
+        store: Store, patience: TimeInterval = 20, makeSeal: @escaping @Sendable (Pairing) -> Seal,
+        send: @escaping Send
+    ) {
         self.store = store
+        self.patience = patience
         self.makeSeal = makeSeal
         self.send = send
     }
@@ -46,7 +52,7 @@ public actor Syncer {
             guard let pairing = board.pairing else { return }
             let seal = makeSeal(pairing)
             let (request, sent) = try board.request(seal: seal, pictures: store.pictures)
-            var post = URLRequest(url: pairing.relay.appendingPathComponent("v1/sync"), timeoutInterval: 20)
+            var post = URLRequest(url: pairing.relay.appendingPathComponent("v1/sync"), timeoutInterval: patience)
             post.httpMethod = "POST"
             post.setValue("Bearer \(seal.token)", forHTTPHeaderField: "Authorization")
             post.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -82,12 +88,11 @@ public actor Syncer {
 
 #if canImport(CryptoKit)
 extension Syncer {
-    public init(store: Store) {
+    public init(store: Store, patience: TimeInterval = 20) {
         let settings = URLSessionConfiguration.ephemeral
-        settings.timeoutIntervalForRequest = 20
         settings.urlCache = nil
         let session = URLSession(configuration: settings)
-        self.init(store: store, makeSeal: { BoardSeal($0) }) { request in
+        self.init(store: store, patience: patience, makeSeal: { BoardSeal($0) }) { request in
             let (data, response) = try await session.data(for: request)
             return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
         }
