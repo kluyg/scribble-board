@@ -52,3 +52,13 @@ jobs:
         with:
           name: pictures
           path: ${{ runner.temp }}/pictures
+
+  release:
+    name: Version for TestFlight
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - run: xcodegen --spec ios/project.yml
+      - run: ios/archive.sh "$RUNNER_TEMP/app.xcarchive" 1

@@ -3,8 +3,8 @@ import SwiftUI
 
 struct SettingsScreen: View {
     /// How often, and the days that a full charge lasts then. Estimates: see README.md.
-    private static let rates = [
-        (minutes: 15, name: "Every 15 minutes", days: 17), (30, "Every 30 minutes", 20),
+    private static let rates: [(minutes: Int, name: String, days: Int)] = [
+        (15, "Every 15 minutes", 17), (30, "Every 30 minutes", 20),
         (60, "Every hour", 23), (240, "Every 4 hours", 25),
     ]
 

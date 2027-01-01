@@ -17,20 +17,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: brew install xcodegen
       - run: xcodegen --spec ios/project.yml
-      # Signing this with the key would make another development certificate each time, until
-      # Apple allows no more.
-      - name: Build without a certificate
-        run: |
-          set -o pipefail
-          xcodebuild archive -project ios/ScribbleBoard.xcodeproj -scheme ScribbleBoard \
-            -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/app.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
-            | grep -E "error:|BUILD|ARCHIVE"
-          app="$RUNNER_TEMP/app.xcarchive/Products/Applications/ScribbleBoard.app"
-          # Without these, the widgets couldn't see the notes.
-          codesign --force --sign - --entitlements ios/Widgets/ScribbleBoardWidgets.entitlements \
-            "$app/PlugIns/ScribbleBoardWidgets.appex"
-          codesign --force --sign - --entitlements ios/App/ScribbleBoard.entitlements "$app"
+      - run: ios/archive.sh "$RUNNER_TEMP/app.xcarchive" "$GITHUB_RUN_NUMBER"
       - name: Sign and upload
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
