@@ -20,10 +20,36 @@ Notes are encrypted on the phone. The [relay](../relay/README.md) that passes th
 them. There are no push messages: the app looks when it is opened and every 20 seconds while
 it is open, and the widgets about every half hour, when iOS lets them.
 
-## Put it on a phone with TestFlight
+## Put it on a phone
 
-This needs a paid Apple developer account, but no Mac: GitHub builds the app and sends it to
-App Store Connect. Once:
+This needs a paid Apple developer account, and a Mac with Xcode and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen). Another person's copy of this repository
+needs other names than `io.github.kluyg`, in `project.yml`.
+
+```sh
+xcodegen
+open ScribbleBoard.xcodeproj
+```
+
+Under Signing & Capabilities, choose your team for both the app and the widgets. Xcode then
+registers their names and the App Group that they share. Connect the iPhone and press Run. The
+app works for up to a year, until you run it again.
+
+For more phones, without a cable, use TestFlight:
+
+1. Choose **Any iOS Device** instead of a phone, and then Product, **Archive**.
+2. Choose **Distribute App** and **TestFlight Internal Only**. The first time, Xcode asks for
+   what App Store Connect needs to know. The name there has to be one that no other app has, and
+   isn't the one on the phone.
+3. Once Apple has processed it, open the app in
+   [App Store Connect](https://appstoreconnect.apple.com/apps), and under TestFlight make a
+   group for internal testing. Internal testers have to be users in App Store Connect.
+
+A build works for 90 days.
+
+## Upload without a Mac
+
+GitHub can also build the app and send it to TestFlight. Once:
 
 1. In [Identifiers](https://developer.apple.com/account/resources/identifiers/list), add an App
    Group named `group.io.github.kluyg.scribbleboard`. Then add two App IDs,
@@ -31,20 +57,17 @@ App Store Connect. Once:
    App Groups for both, and choose that group.
 2. In [App Store Connect](https://appstoreconnect.apple.com/apps), add a new iOS app with the
    first of these App IDs.
-3. Under Users and Access, Integrations, add a team key with the Admin role. Others can't sign
-   apps this way. Download it, which works only once.
+3. Under Users and Access, Integrations, choose **Request Access** if it is there. Apple decides
+   about that, so it can take a while. Then add a team key with the Admin role. Others can't
+   sign apps this way. Download it, which works only once.
 4. In this repository's settings on GitHub, under Environments, make one named `testflight`
    that only the branch `main` can use, with these secrets:
    - `APPLE_TEAM_ID`: from [Membership details](https://developer.apple.com/account#MembershipDetailsCard)
    - `APP_STORE_KEY_ID` and `APP_STORE_ISSUER_ID`: next to the key
    - `APP_STORE_KEY`: all that is in the `.p8` file
 
-Then, for each version, open Actions on GitHub, choose **TestFlight** and **Run workflow**. Once
-Apple has processed it, add the people at home to a group for internal testing, and they get
-it in the TestFlight app. Internal testers have to be users in App Store Connect. A build works
-for 90 days.
-
-Another person's copy of this repository needs other names than `io.github.kluyg`, in
+Then, for each version, open Actions on GitHub, choose **TestFlight** and **Run workflow**. Its
+build numbers start at 1, so after uploads from Xcode, first raise `MARKETING_VERSION` in
 `project.yml`.
 
 ## Without a paid account
@@ -61,20 +84,12 @@ open ScribbleBoardTrial.xcodeproj
 Choose your team under Signing & Capabilities, connect the iPhone and press Run. After 7 days
 the app stops opening until you press Run again. The notes stay.
 
-To change to TestFlight later, delete this app, install that one and scan the code. What the
+To change to the app with widgets later, delete this one, install that one and scan the code. What the
 board or the relay already has is there again.
 
-## Build on a Mac
+## Sample notes
 
-With Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
-
-```sh
-xcodegen
-open ScribbleBoard.xcodeproj
-```
-
-Choose your team for both the app and the widgets, and run it. With `-sample` as an argument,
-the app shows sample notes and never goes online.
+With `-sample` as an argument, the app shows sample notes and never goes online.
 
 ## Test
 
