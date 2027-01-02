@@ -30,6 +30,7 @@ struct ScanScreen: View {
         .foregroundStyle(.white)
         .background(Color.ink.ignoresSafeArea())
         .tint(.white)
+        .preferredColorScheme(.dark)
         .task {
             if access == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .video)

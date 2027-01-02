@@ -58,7 +58,7 @@ jobs:
           jq -r '.[].attachments[] | [.exportedFileName, .suggestedHumanReadableName] | @tsv' manifest.json |
           while IFS="$(printf '\t')" read -r file name; do
             case "$file" in *.png|*.jpeg|*.heic) ;; *) continue ;; esac
-            sips --resampleWidth 420 --setProperty format jpeg --setProperty formatOptions 60 "$file" --out small.jpg > /dev/null
+            sips --resampleWidth 500 --setProperty format jpeg --setProperty formatOptions 85 "$file" --out small.jpg > /dev/null
             echo "PICTURE ${name%%_*} $(base64 -i small.jpg)"
           done
       - uses: actions/upload-artifact@v7

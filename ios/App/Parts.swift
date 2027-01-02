@@ -16,6 +16,15 @@ extension View {
         font(.subheadline).foregroundStyle(Color.quiet).frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Above what scrolls, and so that nothing scrolls under the clock.
+    func header(@ViewBuilder _ content: () -> some View) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            content()
+                .padding(.horizontal, 16).padding(.bottom, 4).frame(maxWidth: .infinity)
+                .background(Color.paper.ignoresSafeArea(edges: .top))
+        }
+    }
+
     /// The same page under every screen.
     func page() -> some View {
         background(Color.paper.ignoresSafeArea()).toolbar(.hidden, for: .navigationBar)

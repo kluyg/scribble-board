@@ -46,6 +46,7 @@ struct BoardScreen: View {
                 .padding(.horizontal, 16).padding(.bottom, 16)
             }
             .refreshable { await model.sync() }
+            .header { Color.clear.frame(height: 0) }
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 10) {
                     Button("Draw") { writing = .drawing(nil) }
@@ -210,7 +211,7 @@ private struct SmallCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(version.label)
-            HStack {
+            HStack(spacing: 0) {
                 DoneButton(version: version)
                 if waiting { Text("Waiting").font(.subheadline.bold()) }
             }

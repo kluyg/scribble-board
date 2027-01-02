@@ -16,19 +16,6 @@ struct ListScreen: View {
         let waits = id.map(model.board.waitingItems) ?? []
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Back()
-                    Spacer()
-                    if isAdding {
-                        // The keyboard covers the buttons at the bottom.
-                        Button("Done") { isAdding = false }.fontWeight(.semibold).frame(minWidth: 44, minHeight: 44)
-                    } else if let id {
-                        Menu { NoteMenu(id: id) { dismiss() } } label: {
-                            Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44)
-                        }
-                        .accessibilityLabel("More")
-                    }
-                }
                 Text(id == nil ? "New list" : items.summary).font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(news(waits)).explanation()
@@ -53,6 +40,21 @@ struct ListScreen: View {
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
+        .header {
+            HStack {
+                Back()
+                Spacer()
+                if isAdding {
+                    // The keyboard covers the buttons at the bottom.
+                    Button("Done") { isAdding = false }.fontWeight(.semibold).frame(minWidth: 44, minHeight: 44)
+                } else if let id {
+                    Menu { NoteMenu(id: id) { dismiss() } } label: {
+                        Image(systemName: "ellipsis.circle").font(.title2).frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("More")
+                }
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             if let id, !isAdding {
                 HStack(spacing: 10) {

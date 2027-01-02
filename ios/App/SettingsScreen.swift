@@ -16,7 +16,6 @@ struct SettingsScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Back()
                 Text("Board settings").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 Text(health).explanation()
                 VStack(alignment: .leading, spacing: 0) {
@@ -61,6 +60,7 @@ struct SettingsScreen: View {
             }
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
+        .header { Back().frame(maxWidth: .infinity, alignment: .leading) }
         .page()
     }
 

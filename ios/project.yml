@@ -39,7 +39,6 @@ targets:
         # Only what comes with iOS.
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
-        UIUserInterfaceStyle: Light
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSCameraUsageDescription: To scan the code on your board.
         CFBundleURLTypes:

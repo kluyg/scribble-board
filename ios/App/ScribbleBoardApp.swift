@@ -18,7 +18,7 @@ struct ScribbleBoardApp: App {
             .environment(model)
             .tint(.ink)
             .foregroundStyle(Color.ink)
-            .preferredColorScheme(.light)
+            .preferredColorScheme(model.board.pairing == nil ? .dark : .light)
             .onOpenURL { model.open($0) }
             .confirmationDialog(
                 "Connect to this board?", isPresented: isShown(\.offered), titleVisibility: .visible,
