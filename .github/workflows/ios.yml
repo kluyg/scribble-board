@@ -51,16 +51,6 @@ jobs:
       - name: Take out the pictures
         if: always()
         run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures"
-      - name: Show small copies of the pictures
-        if: always()
-        run: |
-          cd "$RUNNER_TEMP/pictures"
-          jq -r '.[].attachments[] | [.exportedFileName, .suggestedHumanReadableName] | @tsv' manifest.json |
-          while IFS="$(printf '\t')" read -r file name; do
-            case "$name" in board*) ;; *) continue ;; esac
-            sips --resampleWidth 500 --setProperty format jpeg --setProperty formatOptions 85 "$file" --out small.jpg > /dev/null
-            echo "PICTURE ${name%%_*} $(base64 -i small.jpg)"
-          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
