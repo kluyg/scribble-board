@@ -7,7 +7,7 @@ check off lists, and choose the big note. It needs iOS 17 or later, and no accou
 
 - **Connect**: scan the code on the board once. Everyone at home scans the same one.
 - **Blue means waiting.** The board sleeps with Wi-Fi off and only looks now and then, so a
-  note from the phone takes up to half an hour, or a few seconds once someone wakes the board.
+  note from the phone takes up to half an hour, or less than a minute while the board is awake.
   Until then it is blue on the phone. Without a signal, changes stay on the phone and are sent
   later.
 - **Widgets**: the big note, a list to check off right on the Home Screen, and a button that

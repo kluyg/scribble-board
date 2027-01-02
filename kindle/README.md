@@ -136,9 +136,10 @@ does too, and deletes the notes at the relay. They stay on the board.
 ![Adding a phone, with a QR code to scan, and the home screen with notes that came from a phone](docs/phones.png)
 
 The board looks for notes every 30 minutes between 5:00 and 23:00, which the phones can
-change to 15 minutes, an hour or 4 hours. It also looks when someone wakes it, and sends what
-was changed on it once it rests. Wi-Fi is on only for that moment. Notes that arrive say
-**New** until someone opens or checks them.
+change to 15 minutes, an hour or 4 hours. It also looks when someone wakes it, and about every
+25 seconds while it is awake. Each time it also sends what was changed on it, at the latest
+once it rests. Wi-Fi is on only for that moment. Notes that arrive say **New** until someone
+opens or checks them.
 
 If the same note was changed on both sides, the changes to a list are put together. Of two
 texts or drawings, the later one stays. A note that was deleted on one side and changed on the

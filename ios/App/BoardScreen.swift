@@ -134,14 +134,13 @@ private struct NoteContent: View {
             if items.left == 0 {
                 Text(items.summary)
             } else {
-                let open = items.filter { !$0.done }, most = isBig ? 6 : 3
-                VStack(alignment: .leading, spacing: isBig ? 4 : 1) {
+                let open = items.filter { !$0.done }, most = 3
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(open.prefix(open.count > most ? most - 1 : most).enumerated()), id: \.offset) {
                         Text("\u{2022} \($1.text)").lineLimit(1)
                     }
                     if open.count > most { Text("and \(open.count - most + 1) more").foregroundStyle(Color.quiet) }
                 }
-                .font(isBig ? .title2 : .body)
             }
         }
     }
@@ -175,13 +174,19 @@ private struct BigCard: View {
     var body: some View {
         let waiting = model.board.isWaiting(version.note.id)
         VStack(spacing: 0) {
+            let items = version.note.items
             Button(action: open) {
-                NoteContent(version: version, isBig: true)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding([.horizontal, .top], 14).contentShape(.rect)
+                Group {
+                    if items.isEmpty { NoteContent(version: version, isBig: true) } else { Color.clear }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding([.horizontal, .top], 14).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(version.label)
+            .overlay(alignment: .topLeading) {
+                if !items.isEmpty { rows(items, color: waiting ? .waiting : version.note.done ? .quiet : nil) }
+            }
             HStack {
                 DoneButton(version: version, title: "Done")
                 Spacer()
@@ -193,6 +198,33 @@ private struct BigCard: View {
         .foregroundStyle(waiting ? Color.waiting : version.note.done ? .quiet : .ink)
         .card(waiting: waiting)
         .contextMenu { NoteMenu(id: version.note.id) }
+    }
+
+    /// As on the board, what is checked stays. The boxes can be tapped, and the rest opens the
+    /// list.
+    private func rows(_ items: [Item], color: Color?) -> some View {
+        let shown = items.shown(atMost: 6)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(shown, id: \.index) { index, item in
+                HStack(spacing: 0) {
+                    Button { model.change { $0.toggle(version.note.id, item: index, text: item.text) } } label: {
+                        Checkbox(isOn: item.done, color: color ?? .ink)
+                            .padding(.leading, 14).padding(.trailing, 12).frame(height: 32).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.text)
+                    .accessibilityAddTraits(item.done ? .isSelected : [])
+                    Text(item.text).font(.title3).lineLimit(1)
+                        .foregroundStyle(color ?? (item.done ? .quiet : .ink))
+                        .padding(.trailing, 14).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            if shown.count < items.count {
+                Text("and \(items.count - shown.count) more").foregroundStyle(Color.quiet)
+                    .padding(.leading, 48).frame(height: 32).allowsHitTesting(false)
+            }
+        }
+        .padding(.top, 9)
     }
 }
 

@@ -11,6 +11,17 @@ public struct Item: Codable, Hashable, Sendable {
     }
 }
 
+extension [Item] {
+    /// What to show where no more than this many rows fit, in the order of the list. With more
+    /// items than that, one row stays free to say so, and checked ones are left out first.
+    public func shown(atMost rows: Int) -> [(index: Int, item: Item)] {
+        let all = enumerated().map { (index: $0.offset, item: $0.element) }
+        guard count > rows else { return all }
+        let chosen = (all.filter { !$0.item.done } + all.filter(\.item.done)).prefix(rows - 1)
+        return chosen.sorted { $0.index < $1.index }
+    }
+}
+
 public enum Content: Hashable, Sendable {
     case typed(String)
     /// Its picture is next to it. See `Version`.

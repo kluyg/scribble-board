@@ -59,6 +59,24 @@ final class ScreenTests: XCTestCase {
         see(text("3 notes waiting."))
     }
 
+    func testBigList() {
+        launch("-sample")
+        app.buttons["List: Milk, Eggs, Bread, Oat milk, Cat food"].tap()
+        app.buttons["More"].tap()
+        app.buttons["Make it the big note"].tap()
+        app.buttons["Board"].tap()
+        // What is checked stays visible, and the boxes work right there.
+        see(app.buttons["Eggs"])
+        XCTAssertTrue(app.buttons["Eggs"].isSelected)
+        XCTAssertFalse(app.buttons["Bread"].isSelected)
+        app.buttons["Bread"].tap()
+        see(text("waiting."))
+        XCTAssertTrue(app.buttons["Bread"].isSelected)
+        picture("board-list")
+        app.buttons["List: Milk, Eggs, Bread, Oat milk, Cat food"].tap()
+        see(text("3 left to get"))
+    }
+
     func testDraw() {
         launch("-sample")
         app.buttons["Draw"].tap()

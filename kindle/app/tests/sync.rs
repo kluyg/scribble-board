@@ -342,13 +342,20 @@ fn shares_notes_with_a_phone() {
     assert!(!app.get_big_card().fresh);
     app.invoke_show_big(drawn.as_str().into());
 
-    // A change here goes out once nobody is there any more.
+    // A change here goes out with the next look, or at once when it goes to rest.
     app.invoke_toggle_item(list.as_str().into(), 1);
+    kindle.run(seconds(30));
+    assert!(!clock.is_resting());
+    assert_eq!(phone.read(&list).unwrap().1.unwrap()["items"][1]["done"], true);
+    kindle.run(minutes(4));
+    assert!(clock.is_resting());
+    kindle.touch();
+    kindle.run(seconds(5));
     app.invoke_toggle_done(plants.as_str().into());
     let online = kindle.online();
-    kindle.run(seconds(20));
-    assert_eq!(kindle.online(), online);
-    kindle.run(minutes(4));
+    clock.power_button(true);
+    kindle.run(seconds(10));
+    assert!(clock.is_resting());
     assert_eq!(kindle.online(), online + 1);
     assert_eq!(phone.read(&plants).unwrap().1.unwrap()["done"], true);
     assert_eq!(phone.read(&list).unwrap().1.unwrap()["items"][1], json!({"text": "Eggs", "done": true}));
@@ -373,6 +380,28 @@ fn shares_notes_with_a_phone() {
     let (_, there) = phone.read(&list).unwrap();
     assert_eq!(there.as_ref().unwrap()["items"], serde_json::to_value(&both).unwrap());
     assert_eq!(there.unwrap()["from"], "board");
+
+    // While someone keeps the board awake, notes come soon, without waking it again.
+    kindle.touch();
+    kindle.run(seconds(10));
+    for text in ["Tea", "Honey"] {
+        phone.write("1798120000003-ab78", Some(typed("1798120000003-ab78", text)));
+        machine.touched.set(awake.get());
+        let online = kindle.online();
+        kindle.run(seconds(30));
+        assert!(!clock.is_resting());
+        let there = board.with_store(|store| store.get("1798120000003-ab78").cloned());
+        assert!(matches!(there.unwrap().content, Content::Typed { text: here } if here == text));
+        assert!((1..=2).contains(&(kindle.online() - online)));
+    }
+    // Without Wi-Fi it doesn't keep trying.
+    relay.0.lock().unwrap().trouble = Some(Trouble::NoWifi);
+    machine.touched.set(awake.get());
+    let online = kindle.online();
+    kindle.run(seconds(55));
+    assert!(!clock.is_resting() && kindle.online() == online + 1);
+    relay.0.lock().unwrap().trouble = None;
+    phone.write("1798120000003-ab78", None);
 
     // While someone is drawing, nothing arrives.
     kindle.touch();

@@ -107,7 +107,7 @@ final class Model {
         }
         let next = Date(milliseconds: status.next)
         if next > .now {
-            return "The board looks again at about \(next.short), or as soon as someone wakes it."
+            return "The board looks again at about \(next.short), or within a minute while it\u{2019}s awake."
         }
         if next > .now - 20 * 60 { return "The board is about to look." }
         return "The board was last online \(Date(milliseconds: status.at).short). It looks when someone wakes it."

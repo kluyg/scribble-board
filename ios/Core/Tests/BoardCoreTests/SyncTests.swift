@@ -243,3 +243,10 @@ private func status(through: Int, big: String? = nil, at: Int = 1) -> String {
         #expect(phones[0].board.big == phones[2].board.big)
     }
 }
+
+@Test func aFullListLeavesOutCheckedItemsFirst() {
+    let list = (0..<7).map { Item(text: "\($0)", done: [0, 2, 3].contains($0)) }
+    #expect(list.shown(atMost: 7).map(\.index) == Array(0..<7))
+    #expect(list.shown(atMost: 6).map(\.index) == [0, 1, 4, 5, 6])
+    #expect(list.shown(atMost: 4).map(\.index) == [1, 4, 5])
+}

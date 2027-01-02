@@ -1,8 +1,8 @@
 //! Shares the notes with the phones, through a relay on the internet.
 //!
 //! The Kindle sleeps with Wi-Fi off, so the phones can't reach it. It goes online by itself
-//! instead: every now and then on one of the clock's wake-ups, when someone wakes it, and
-//! after a note was changed. Like the weather, that happens on a thread of its own and never
+//! instead: every now and then on one of the clock's wake-ups, again and again while someone
+//! keeps it awake, and after a note was changed. Like the weather, that happens on a thread of its own and never
 //! while someone may be drawing or typing. What is sent is described in
 //! `protocol/README.md`.
 
@@ -38,8 +38,9 @@ const RETRY: [Duration; 3] = [
     Duration::from_secs(3600),
     Duration::from_secs(4 * 3600),
 ];
-/// Waking it again this soon doesn't look again.
-const JUST_NOW: Duration = Duration::from_secs(60);
+/// How long to wait between looks while it is awake, as someone may be there with a phone. It
+/// rests a minute or two after the last touch, so that is never for long.
+const AWAKE: Duration = Duration::from_secs(20);
 /// Give up after this long, as in [`crate::weather`].
 const PATIENCE: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_millis(300);
@@ -266,7 +267,7 @@ impl Phones {
     /// The clock's errand: see [`crate::clock::Clock::set_errand`].
     pub fn tick(self: &Rc<Self>) -> bool {
         let resting = self.app().get_clock_resting();
-        if self.was_resting.replace(resting) && !resting && self.age().is_none_or(|age| age > JUST_NOW) {
+        if self.was_resting.replace(resting) && !resting && self.age().is_none_or(|age| age > AWAKE) {
             self.asked.set(true);
         }
         if self.is_due(resting) {
@@ -310,8 +311,11 @@ impl Phones {
         if self.failed.get().is_some_and(|failed| now.duration_since(failed).is_ok_and(|d| d < wait)) {
             return false;
         }
-        // Only once nobody is there any more, as more changes may follow.
+        // What changed since the last look while it was awake.
         if resting && self.sent.get() != Some(self.board.with_store(|store| store.changes())) {
+            return true;
+        }
+        if !resting && self.age().is_none_or(|age| age >= AWAKE) {
             return true;
         }
         // A little early, rather than a minute late.
@@ -422,6 +426,8 @@ impl Phones {
             }
         };
         self.poll.stop();
+        let app = self.app();
+        let before = (app.get_phones_shown(), app.get_phones_status());
         let took = self.machine.uptime().duration_since(running.since).as_secs_f32();
         let current = running.key == self.saved.borrow().key;
         match answer {
@@ -452,7 +458,10 @@ impl Phones {
                 }
             }
         }
-        if self.app().get_screen() == Screen::Phones {
+        // Not for a new time alone, as the screen flashes and someone may be scanning the code.
+        let news = app.get_phones_shown() != before.0
+            || self.failed.get().is_some() && app.get_phones_status() != before.1;
+        if news && app.get_screen() == Screen::Phones {
             self.panel.refresh();
         }
         if self.asked.get() && self.is_due(false) {
