@@ -1,9 +1,9 @@
 import { Keyboard } from "keyboard.slint";
 import { PushButton, IconButton, CheckBox, ClockTime, WeatherIcon } from "widgets.slint";
 
-export enum Screen { home, clock, settings, board, typing, drawing, weather, town }
+export enum Screen { home, clock, settings, board, typing, drawing, weather, town, phones }
 export enum Tool { pen, marker, eraser }
-export enum Confirm { nothing, delete-note, quit }
+export enum Confirm { nothing, delete-note, quit, new-code, phones-off }
 
 export struct Card {
     id: string,
@@ -14,6 +14,8 @@ export struct Card {
     date: string,
     // Then the big note shows its items instead of the text.
     list: bool,
+    // From a phone, and not touched here yet.
+    fresh: bool,
 }
 
 export struct ListItem {
@@ -308,7 +310,22 @@ component NoteCard inherits Rectangle {
             color: black;
             vertical-alignment: center;
         }
-        if root.dated: Text {
+        if root.card.fresh: Rectangle {
+            x: parent.width - self.width - (root.big ? 12 : 8) * root.unit;
+            y: (parent.height - self.height) / 2;
+            width: fresh-text.preferred-width + (root.big ? 24 : 14) * root.unit;
+            height: (root.big ? 34 : 26) * root.unit;
+            border-radius: 5 * root.unit;
+            background: black;
+            fresh-text := Text {
+                text: root.big ? "New from a phone" : "New";
+                font-size: (root.big ? 20 : 17) * root.unit;
+                color: white;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if root.dated && !root.card.fresh: Text {
             x: parent.width - self.width - (root.big ? 14 : 8) * root.unit;
             height: 100%;
             text: root.card.date;
@@ -850,6 +867,98 @@ component TownScreen inherits Rectangle {
     }
 }
 
+// Shows the code that connects a phone.
+component PhonesScreen inherits Rectangle {
+    in property <length> unit;
+    in property <length> margin;
+    in property <bool> wide;
+    // Whether there is a relay at all.
+    in property <bool> ready;
+    in property <bool> on;
+    in property <bool> shown;
+    in property <image> code;
+    in property <string> status;
+    in property <bool> updates-blocked;
+    callback new-code();
+    callback turn-off();
+    callback back();
+
+    property <length> code-side: 520 * root.unit;
+    property <length> text-y: root.margin + 90 * root.unit;
+    property <length> text-width: root.wide && root.shown ? root.width - 3 * root.margin - root.code-side : root.width - 2 * root.margin;
+
+    Text {
+        x: root.margin;
+        y: root.margin;
+        height: 64 * root.unit;
+        text: root.on ? "Add a phone" : "Notes from your phones";
+        font-size: 40 * root.unit;
+        color: black;
+        vertical-alignment: center;
+    }
+    PushButton {
+        unit: root.unit;
+        x: root.width - root.margin - self.width;
+        y: root.margin;
+        width: 130 * root.unit;
+        height: 64 * root.unit;
+        label: "Back";
+        tapped => { root.back(); }
+    }
+    Text {
+        x: root.margin;
+        y: root.text-y;
+        width: root.text-width;
+        text: !root.ready ? "This copy of Scribble Board doesn't know a relay, which passes notes between the board and the phones. The README says how to set one up."
+            : root.shown ? "Open Scribble Board on the iPhone and scan this code. Anyone with the code can read and change the notes."
+            : root.on ? root.status
+            : "With the Scribble Board app for iPhone, everyone at home can read the notes, leave new ones and check off lists from anywhere.\n\nThe board then turns on Wi-Fi for a moment about every half hour during the day, and when someone wakes it. Notes are encrypted before they leave the board."
+            + (root.updates-blocked ? "" : "\n\nCareful: system updates don't seem to be blocked on this Kindle. Once it is online it can update itself, and that can remove the jailbreak and this app. Block updates first.");
+        font-size: 28 * root.unit;
+        color: black;
+        wrap: word-wrap;
+    }
+    if root.shown: Image {
+        x: root.wide ? root.width - root.margin - self.width : (root.width - self.width) / 2;
+        y: root.wide ? root.margin + 110 * root.unit : root.text-y + 130 * root.unit;
+        width: self.source.width * 1px;
+        height: self.source.height * 1px;
+        source: root.code;
+    }
+    if root.on: Text {
+        x: root.margin;
+        y: root.height - root.margin - 176 * root.unit;
+        width: root.text-width;
+        height: 90 * root.unit;
+        text: (root.shown ? root.status + "\n" : "") + "A new code disconnects every phone that was added before.";
+        font-size: 22 * root.unit;
+        color: #444444;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+    if root.ready: PushButton {
+        unit: root.unit;
+        x: root.margin;
+        y: root.height - root.margin - self.height;
+        width: 280 * root.unit;
+        height: 72 * root.unit;
+        font-size: 28 * root.unit;
+        active: !root.on;
+        label: root.on ? "New code" : "Turn on";
+        tapped => { root.new-code(); }
+    }
+    if root.on: PushButton {
+        unit: root.unit;
+        x: root.margin + 304 * root.unit;
+        y: root.height - root.margin - self.height;
+        width: 280 * root.unit;
+        height: 72 * root.unit;
+        font-size: 28 * root.unit;
+        label: "Turn off";
+        tapped => { root.turn-off(); }
+    }
+}
+
 export component AppWindow inherits Window {
     // The backend works in panel pixels, so sizes are multiples of this unit.
     // At 2px the layout fits the Scribe's 1860 x 2480 screen.
@@ -879,6 +988,12 @@ export component AppWindow inherits Window {
     in property <[string]> towns;
     in property <string> town-status;
     in property <bool> updates-blocked;
+    // For the phones: whether there is a relay, whether it is in use, and the code once it works.
+    in property <bool> phones-ready;
+    in property <bool> phones-on;
+    in property <bool> phones-shown;
+    in property <image> phones-code;
+    in property <string> phones-status;
     // The Kindle suspends between minutes, and only the power button is sure to end that.
     in property <bool> clock-resting;
     // The note opened last. Without any notes its id is empty.
@@ -933,6 +1048,9 @@ export component AppWindow inherits Window {
     callback search-town(string);
     callback pick-town(/* index */ int);
     callback remove-town();
+    callback open-phones();
+    callback new-code();
+    callback turn-off-phones();
     // Get a new forecast.
     callback update-forecast();
     // After a change of how to show it.
@@ -1304,6 +1422,24 @@ export component AppWindow inherits Window {
         back => { root.open-settings(); }
     }
 
+    if root.screen == Screen.phones: PhonesScreen {
+        unit: root.unit;
+        margin: root.margin;
+        wide: root.wide;
+        ready: root.phones-ready;
+        on: root.phones-on;
+        shown: root.phones-shown;
+        code: root.phones-code;
+        status: root.phones-status;
+        updates-blocked: root.updates-blocked;
+        new-code => {
+            // The phones that are connected would have to be added again.
+            if (root.phones-on) { root.confirm = Confirm.new-code; } else { root.new-code(); }
+        }
+        turn-off => { root.confirm = Confirm.phones-off; }
+        back => { root.open-settings(); }
+    }
+
     if root.screen == Screen.settings: Rectangle {
         Text {
             x: root.margin;
@@ -1385,6 +1521,16 @@ export component AppWindow inherits Window {
             font-size: 30 * root.unit;
             label: "Close Scribble Board";
             tapped => { root.confirm = Confirm.quit; }
+        }
+        if !root.asleep: PushButton {
+            unit: root.unit;
+            x: root.margin + 444 * root.unit;
+            y: root.margin + root.header + 480 * root.unit;
+            width: 420 * root.unit;
+            height: 90 * root.unit;
+            font-size: 30 * root.unit;
+            label: root.phones-on ? "Phones" : "Add a phone";
+            tapped => { root.open-phones(); }
         }
         Text {
             x: root.margin;
@@ -1650,7 +1796,7 @@ export component AppWindow inherits Window {
             x: root.margin;
             y: parent.height / 2 - 170 * root.unit;
             width: parent.width - 2 * root.margin;
-            text: root.confirm == Confirm.quit ? "Close Scribble Board?" : "Delete this note?";
+            text: root.confirm == Confirm.quit ? "Close Scribble Board?" : root.confirm == Confirm.new-code ? "Make a new code?" : root.confirm == Confirm.phones-off ? "Turn off notes from phones?" : "Delete this note?";
             font-size: 42 * root.unit;
             color: black;
             horizontal-alignment: center;
@@ -1659,7 +1805,7 @@ export component AppWindow inherits Window {
             x: root.margin;
             y: parent.height / 2 - 100 * root.unit;
             width: parent.width - 2 * root.margin;
-            text: root.confirm == Confirm.quit ? "Your notes are saved. To open it again, start it from KOReader." : "This can't be undone.";
+            text: root.confirm == Confirm.quit ? "Your notes are saved. To open it again, start it from KOReader." : root.confirm == Confirm.new-code || root.confirm == Confirm.phones-off ? "Every phone is disconnected. The notes stay on the board." : "This can't be undone.";
             font-size: 24 * root.unit;
             color: black;
             horizontal-alignment: center;
@@ -1672,10 +1818,16 @@ export component AppWindow inherits Window {
             width: 260 * root.unit;
             height: 90 * root.unit;
             font-size: 28 * root.unit;
-            label: root.confirm == Confirm.quit ? "Close" : "Delete";
+            label: root.confirm == Confirm.quit ? "Close" : root.confirm == Confirm.new-code ? "New code" : root.confirm == Confirm.phones-off ? "Turn off" : "Delete";
             tapped => {
                 if (root.confirm == Confirm.quit) {
                     root.quit();
+                } else if (root.confirm == Confirm.new-code) {
+                    root.confirm = Confirm.nothing;
+                    root.new-code();
+                } else if (root.confirm == Confirm.phones-off) {
+                    root.confirm = Confirm.nothing;
+                    root.turn-off-phones();
                 } else {
                     root.confirm = Confirm.nothing;
                     root.delete-note();
@@ -1690,7 +1842,7 @@ export component AppWindow inherits Window {
             height: 90 * root.unit;
             font-size: 28 * root.unit;
             active: true;
-            label: root.confirm == Confirm.quit ? "Stay" : "Keep it";
+            label: root.confirm == Confirm.quit ? "Stay" : root.confirm == Confirm.delete-note ? "Keep it" : "Cancel";
             tapped => { root.confirm = Confirm.nothing; }
         }
     }

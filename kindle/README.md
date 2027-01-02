@@ -13,7 +13,9 @@ with the clock above it and four more notes. Tap the clock or a note to open its
   that you choose. It is also next to the clock. Without a town there is no weather, and
   the app never goes online.
 - **Settings**: a 24-hour or 12-hour clock, also for the times on notes, the town for the
-  weather, °C or °F, and closing the app.
+  weather, °C or °F, phones, and closing the app.
+
+With the [iPhone app](../ios/README.md), notes can also be read and written away from home.
 
 ![The home screen in portrait, with the clock, a drawn heart as the big note and four small notes, and in landscape, with the big note on the left](docs/home.png)
 
@@ -45,8 +47,8 @@ download yet, so [build it](#build) first.
    "Replace" would delete what is in them.
 3. Eject the Kindle and unplug it.
 
-To update, replace the `extensions/scribble-board` folder with the new one. Notes and
-settings stay.
+To update, replace the `extensions/scribble-board` folder with the new one. Notes, phones
+and settings stay.
 
 If the Kindle has a passcode, turn it off. It can keep apps from noticing that the
 Kindle woke up.
@@ -120,6 +122,32 @@ hour and then every four hours. **Update** in Weather gets a new one at once.
 The town and the last forecast are in `scribble-board/weather.json`. **Change town** in
 Settings also has a button to turn the weather off.
 
+## Phones
+
+This needs Wi-Fi, so first see [Weather](#weather) about blocking system updates, and a
+[relay](../relay/README.md), whose address is in `extensions/scribble-board/relay.txt`.
+
+Open Settings, tap **Add a phone**, and then **Turn on**. A few seconds later there is a code
+to scan with the [iPhone app](../ios/README.md). To see it again for the next phone, tap
+**Phones** in Settings. All phones use the same code, and whoever has it can read and
+change the notes. **New code** disconnects every phone that was added before. **Turn off**
+does too, and deletes the notes at the relay. They stay on the board.
+
+![Adding a phone, with a QR code to scan, and the home screen with notes that came from a phone](docs/phones.png)
+
+The board looks for notes every 30 minutes between 5:00 and 23:00, which the phones can
+change to 15 minutes, an hour or 4 hours. It also looks when someone wakes it, and about every
+25 seconds while it is awake. Each time it also sends what was changed on it, at the latest
+once it rests. Wi-Fi is on only for that moment. Notes that arrive say **New** until someone
+opens or checks them.
+
+If the same note was changed on both sides, the changes to a list are put together. Of two
+texts or drawings, the later one stays. A note that was deleted on one side and changed on the
+other stays too.
+
+Without a phone the board never looks. The code and what was sent are in
+`scribble-board/sync.json`. `log.txt` says how long each look took, but not the code.
+
 ## Notes
 
 **Draw**, **Type** and **List**, on the home screen or in Notes, start a new note, which
@@ -159,6 +187,12 @@ With Rust, `clang` and `zip` installed:
 ./build.sh
 ```
 
+With a [relay](../relay/README.md) for phones, give its address:
+
+```sh
+RELAY_URL=https://scribble-relay.example.workers.dev ./build.sh
+```
+
 This writes `dist/scribble-board.zip`. The program is statically linked, so it
 doesn't depend on the libraries in a particular Kindle firmware.
 
@@ -196,6 +230,9 @@ battery is doing. Compare them before and after adding an app.
   - `src/clock.rs`: the time, and sleeping between minutes
   - `src/weather.rs`: when to get the weather, and showing it
   - `src/forecast.rs`: what the weather service says
+  - `src/sync.rs`: when to trade notes with the phones, and adding phones
+  - `src/post.rs`: encrypting notes, and what the relay says
+  - `src/merge.rs`: a note that was changed on both sides
   - `src/wifi.rs`: going online for a moment
   - `src/settings.rs`: the settings
   - `src/power.rs`: sleeping and waking

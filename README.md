@@ -1,7 +1,12 @@
 # scribble-board
 
 A shared notes board, a clock and the weather for the fridge or the kitchen counter, on a
-jailbroken 2022 Kindle Scribe. See [kindle/](kindle/README.md) for how to install and build it.
+jailbroken 2022 Kindle Scribe, with an iPhone app for when you are away from it.
+
+- [kindle/](kindle/README.md): the board, and how to install and build it
+- [ios/](ios/README.md): the iPhone app and its widgets
+- [relay/](relay/README.md): the mailbox between them, which can't read the notes
+- [protocol/](protocol/README.md): how notes travel
 
 ![The home screen in portrait and landscape, with the clock, a drawn heart as the big note and four small notes](kindle/docs/home.png)
 

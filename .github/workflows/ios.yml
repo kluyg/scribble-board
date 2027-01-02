@@ -1,0 +1,90 @@
+name: iPhone app
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["ios/**", "protocol/**", "relay/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Notes and syncing
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --prefix relay
+      - name: Test, also with the real relay
+        run: |
+          (cd relay && WRANGLER_SEND_METRICS=false npx wrangler dev --port 8791 > "$RUNNER_TEMP/relay.log" 2>&1 &)
+          curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8791/
+          SCRIBBLE_RELAY=http://127.0.0.1:8791 swift test --package-path ios/Core
+      - if: failure()
+        run: cat "$RUNNER_TEMP/relay.log"
+
+  app:
+    name: App and widgets
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      # This can take many minutes, so it goes on while the app is built.
+      - run: xcrun simctl boot "iPhone 17"
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - run: xcodegen --spec ios/project.yml
+      - name: Use the app in a simulator
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          xcodebuild test -project ios/ScribbleBoard.xcodeproj -scheme ScribbleBoard \
+            -destination "platform=iOS Simulator,name=iPhone 17" -derivedDataPath "$RUNNER_TEMP/build" \
+            -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
+            | grep --line-buffered -E "error:|warning: [^M]|Test (Case|Suite)|failed|BUILD|TEST|ScreenTests.swift"
+      - name: Take out the pictures
+        if: always()
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+
+  release:
+    name: Version for TestFlight
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - run: xcodegen --spec ios/project.yml
+      - run: ios/archive.sh "$RUNNER_TEMP/app.xcarchive" 1
+      # For phones without TestFlight. See ios/README.md.
+      - name: Pack it
+        run: |
+          mkdir "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/app.xcarchive/Products/Applications/ScribbleBoard.app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP" && zip -qry ScribbleBoard.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ScribbleBoard
+          path: ${{ runner.temp }}/ScribbleBoard.ipa
+
+  trial:
+    name: Without widgets, in the newest Xcode
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - run: xcodegen --spec ios/trial.yml
+      - run: |
+          xcodebuild build -quiet -project ios/ScribbleBoardTrial.xcodeproj -scheme ScribbleBoard \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO

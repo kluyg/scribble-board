@@ -1,0 +1,6 @@
+.build/
+*.xcodeproj/
+DerivedData/
+# Made from project.yml
+Info.plist
+*.entitlements

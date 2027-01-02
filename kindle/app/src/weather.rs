@@ -43,13 +43,15 @@ pub enum Trouble {
     NotSecure,
     /// The answer makes no sense. Some networks answer with a page to log in.
     Unreadable,
+    /// Only from the relay for the phones.
+    Full,
 }
 
 impl Trouble {
     fn message(self) -> &'static str {
         match self {
             Self::NoWifi => "Couldn't connect to Wi-Fi. Close Scribble Board and check it on the Kindle.",
-            Self::NoAnswer => "The weather service didn't answer. Try again later.",
+            Self::NoAnswer | Self::Full => "The weather service didn't answer. Try again later.",
             Self::NotSecure => "No secure connection. Check that the date on the Kindle is right.",
             Self::Unreadable => "The weather service sent something unexpected. Try again later.",
         }

@@ -10,6 +10,7 @@ use scribble_board::clock::{Clock, Machine};
 use scribble_board::notes::Store;
 use scribble_board::power::{self, Listener, PowerEvent};
 use scribble_board::settings::{self, Settings};
+use scribble_board::sync::Phones;
 use scribble_board::watchdog;
 use scribble_board::weather::Weather;
 use scribble_board::wifi::Wifi;
@@ -99,6 +100,14 @@ impl Machine for Scribe {
     }
 }
 
+/// From `relay.txt` in the app's folder, next to `bin`. Empty without one.
+fn relay_address() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::read_to_string(exe.parent()?.parent()?.join("relay.txt")).ok())
+        .unwrap_or_default()
+}
+
 fn show_battery(app: &AppWindow) {
     let percent = power::battery_percent();
     log::info!("battery: {percent:?}");
@@ -128,6 +137,16 @@ fn main() -> Result<(), slint::PlatformError> {
         plugged_in: Cell::new(false),
     });
     let clock = Clock::new(&app, backend.clone(), scribe.clone(), settings.clone());
+    let phones = Phones::new(
+        &app,
+        backend.clone(),
+        scribe.clone(),
+        settings.clone(),
+        board.clone(),
+        Arc::new(Wifi),
+        &relay_address(),
+        notes.with_file_name("sync.json"),
+    );
     let weather = Weather::new(
         &app,
         backend.clone(),
@@ -136,7 +155,8 @@ fn main() -> Result<(), slint::PlatformError> {
         Arc::new(Wifi),
         notes.with_file_name("weather.json"),
     );
-    clock.set_errand(move || weather.tick());
+    // Both, whatever the first one says.
+    clock.set_errand(move || weather.tick() | phones.tick());
     show_battery(&app);
     clock.start();
 

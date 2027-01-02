@@ -2,11 +2,12 @@
 
 use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use crate::lipc::{self, Service};
+use crate::sync::{Relay, Sender};
 use crate::weather::{Internet, Trouble};
 
 /// Turning Wi-Fi on may take a while, and only this thread waits for it.
@@ -19,6 +20,8 @@ const CONNECT: Duration = Duration::from_secs(35);
 /// Then it may be stuck, so start over once.
 const STUCK: Duration = Duration::from_secs(15);
 const ANSWER: Duration = Duration::from_secs(15);
+/// Drawings take longer.
+const SEND: Duration = Duration::from_secs(30);
 /// The first try can be too early, before names can be looked up.
 const TRIES: u32 = 2;
 
@@ -29,30 +32,99 @@ const UPDATERS: [&str; 2] = ["/usr/bin/otaupd", "/usr/bin/otav3"];
 /// The Kindle's Wi-Fi, with the networks that are saved on it.
 pub struct Wifi;
 
-impl Internet for Wifi {
-    fn get(&self, url: &str) -> Result<String, Trouble> {
-        let radio_on = is_on(CMD, "wirelessEnable");
-        let wifi_on = is_on(WIFID, "enable");
-        if !radio_on {
-            lipc::set(CMD, "wirelessEnable", "1");
+/// The weather and the phones may want it at the same time. The first one turns it on, and
+/// the last one puts it back to how it was.
+struct Users {
+    count: u32,
+    radio_was_on: bool,
+    wifi_was_on: bool,
+}
+
+static USERS: Mutex<Users> = Mutex::new(Users { count: 0, radio_was_on: false, wifi_was_on: false });
+/// Connecting may turn Wi-Fi off and on again, so only one at a time.
+static CONNECTING: Mutex<()> = Mutex::new(());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn online<T>(work: impl FnOnce() -> Result<T, Trouble>) -> Result<T, Trouble> {
+    {
+        let mut users = lock(&USERS);
+        if users.count == 0 {
+            users.radio_was_on = is_on(CMD, "wirelessEnable");
+            users.wifi_was_on = is_on(WIFID, "enable");
+            if !users.radio_was_on {
+                lipc::set(CMD, "wirelessEnable", "1");
+            }
+            if !users.wifi_was_on {
+                lipc::set(WIFID, "enable", "1");
+            }
         }
-        if !wifi_on {
-            lipc::set(WIFID, "enable", "1");
-        }
-        let result = if connect() { download(url) } else { Err(Trouble::NoWifi) };
-        // Back to how it was. Left on, Wi-Fi would use up the battery.
-        if !wifi_on {
+        users.count += 1;
+    }
+    let connected = {
+        let _only_one = lock(&CONNECTING);
+        connect()
+    };
+    let result = if connected { work() } else { Err(Trouble::NoWifi) };
+    let mut users = lock(&USERS);
+    users.count -= 1;
+    if users.count == 0 {
+        // Left on, Wi-Fi would use up the battery.
+        if !users.wifi_was_on {
             lipc::set(WIFID, "enable", "0");
         }
-        if !radio_on {
+        if !users.radio_was_on {
             lipc::set(CMD, "wirelessEnable", "0");
         }
-        result
+    }
+    result
+}
+
+impl Relay for Wifi {
+    fn online(&self, work: &mut dyn FnMut(&Sender) -> Result<(), Trouble>) -> Result<(), Trouble> {
+        online(|| {
+            // One connection for everything, as starting one is slow.
+            let agent = new_agent(SEND, 1);
+            work(&|method, url, token, body| {
+                ask(|| {
+                    let request = ureq::http::Request::builder()
+                        .method(method)
+                        .uri(url)
+                        .header("authorization", format!("Bearer {token}"))
+                        .header("content-type", "application/json")
+                        .body(body)
+                        .map_err(ureq::Error::from)?;
+                    agent.run(request)
+                })
+            })
+        })
     }
 
     fn updates_blocked(&self) -> bool {
-        !UPDATERS.iter().any(|path| Path::new(path).exists())
+        updates_blocked()
     }
+}
+
+impl Internet for Wifi {
+    fn get(&self, url: &str) -> Result<String, Trouble> {
+        online(|| match ask(|| agent().get(url).call())? {
+            (200, text) => Ok(text),
+            (status, _) => {
+                log::warn!("wifi: the server answered with {status}");
+                Err(Trouble::NoAnswer)
+            }
+        })
+    }
+
+    fn updates_blocked(&self) -> bool {
+        updates_blocked()
+    }
+}
+
+fn updates_blocked() -> bool {
+    !UPDATERS.iter().any(|path| Path::new(path).exists())
 }
 
 fn is_on(service: &Service, property: &str) -> bool {
@@ -86,37 +158,39 @@ fn connect() -> bool {
 
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        // Deprecated for its lack of post-quantum algorithms. A forecast doesn't need those.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        ureq::Agent::config_builder()
-            .https_only(true)
-            .timeout_global(Some(ANSWER))
-            .user_agent("scribble-board")
-            .http_status_as_error(false)
-            // Wi-Fi is off in between, so no connection lasts.
-            .max_idle_connections(0)
-            .build()
-            .into()
-    })
+    // Wi-Fi is off in between, so no connection lasts.
+    AGENT.get_or_init(|| new_agent(ANSWER, 0))
 }
 
-/// What goes wrong is logged without the address, as that says where the Kindle is.
-fn download(url: &str) -> Result<String, Trouble> {
+fn new_agent(patience: Duration, connections: usize) -> ureq::Agent {
+    // Deprecated for its lack of post-quantum algorithms. A forecast doesn't need those, and
+    // notes are encrypted once more.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    ureq::Agent::config_builder()
+        .https_only(true)
+        .timeout_global(Some(patience))
+        .user_agent("scribble-board")
+        .http_status_as_error(false)
+        .max_idle_connections(connections)
+        .build()
+        .into()
+}
+
+/// The status and the text of the answer. What goes wrong is logged without the address, as
+/// that says where the Kindle is.
+fn ask(
+    send: impl Fn() -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<(u16, String), Trouble> {
     let mut tries = 0;
     loop {
         tries += 1;
-        let result = agent().get(url).call().and_then(|mut response| {
-            let text = response.body_mut().with_config().limit(1 << 20).read_to_string()?;
+        let result = send().and_then(|mut response| {
+            let text = response.body_mut().with_config().limit(8 << 20).read_to_string()?;
             Ok((response.status().as_u16(), text))
         });
         match result {
-            Ok((200, text)) => return Ok(text),
-            Ok((status, _)) => {
-                log::warn!("wifi: the server answered with {status}");
-                return Err(Trouble::NoAnswer);
-            }
+            Ok(answer) => return Ok(answer),
             Err(error) => {
                 log::warn!("wifi: no answer: {error}");
                 // A wrong date on the Kindle makes every certificate look wrong.

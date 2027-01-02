@@ -1,0 +1,736 @@
+{
+ "pairing": {
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "token": "3VEkiaBh8T1TIHTqpq9i6h4gnPJ8Y2dg302dfRZxmnI",
+  "link": "scribbleboard://join?relay=https%3A%2F%2Frelay.example&key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "relay": "https://relay.example"
+ },
+ "sealed": {
+  "id": "1798105260000",
+  "data": "ZGVmZ2hpamtsbW5vVZBY8DM5rTt334OG+P8YdlMnnjIVhEqv9vwgrHJYeddnvXZHX2kfvEgkU1xIkBdil9418yJgEEPwyiQBavE8PsABBkd7nsajNBxpdy4n9CgMAmkmfVtwpYg785U0l+DkThEy3rFnWbLfQLK7VeuAah4pH67bdJwkdrNamO8TLzqS2sDW6EW3KG2STTV8RIemsoRrZ7Ucg8AGjoy26Zj+YTxGHKMHq3+Bs2bgsuDXeeJ3hSUcHq/L0V5vfkPWQdGyvZ0+P5AQI0NvwGsJUoE=",
+  "opened": {
+   "id": "1798105260000",
+   "created": 1798105260000,
+   "updated": 1798105260500,
+   "done": false,
+   "kind": "list",
+   "items": [
+    {
+     "text": "Crème fraîche",
+     "done": false
+    },
+    {
+     "text": "Eggs",
+     "done": true
+    }
+   ],
+   "from": "phone"
+  }
+ },
+ "merge": [
+  {
+   "name": "checked here, added there",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     },
+     {
+      "text": "Bread",
+      "done": false
+     }
+    ]
+   },
+   "result": {
+    "updated": 7,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     },
+     {
+      "text": "Bread",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "added on both sides",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Tea",
+      "done": false
+     }
+    ]
+   },
+   "remote": {
+    "updated": 4,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Foil",
+      "done": false
+     }
+    ]
+   },
+   "result": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Foil",
+      "done": false
+     },
+     {
+      "text": "Tea",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "removed here, checked there",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "result": {
+    "updated": 7,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "removed there, checked here",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "result": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "unchecked here, other one checked there",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 9,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Eggs",
+      "done": false
+     }
+    ]
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Eggs",
+      "done": true
+     }
+    ]
+   },
+   "result": {
+    "updated": 10,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Eggs",
+      "done": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "the same text twice",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Milk",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Milk",
+      "done": true
+     }
+    ]
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Tea",
+      "done": false
+     }
+    ]
+   },
+   "result": {
+    "updated": 7,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Tea",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "the same change on both sides",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     }
+    ]
+   },
+   "remote": {
+    "updated": 4,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     }
+    ]
+   },
+   "result": {
+    "updated": 4,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "a list without a base",
+   "base": null,
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Tea",
+      "done": false
+     }
+    ]
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     },
+     {
+      "text": "Eggs",
+      "done": true
+     }
+    ]
+   },
+   "result": {
+    "updated": 7,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     },
+     {
+      "text": "Eggs",
+      "done": true
+     },
+     {
+      "text": "Tea",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "done here, items there",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     }
+    ]
+   },
+   "local": {
+    "updated": 5,
+    "done": true,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": false
+     }
+    ]
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     }
+    ]
+   },
+   "result": {
+    "updated": 7,
+    "done": true,
+    "kind": "list",
+    "items": [
+     {
+      "text": "Milk",
+      "done": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "text changed there only",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "typed",
+    "text": "a"
+   },
+   "local": {
+    "updated": 9,
+    "done": true,
+    "kind": "typed",
+    "text": "a"
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "typed",
+    "text": "b"
+   },
+   "result": {
+    "updated": 10,
+    "done": true,
+    "kind": "typed",
+    "text": "b"
+   }
+  },
+  {
+   "name": "text changed on both sides, later here",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "typed",
+    "text": "a"
+   },
+   "local": {
+    "updated": 7,
+    "done": false,
+    "kind": "typed",
+    "text": "b"
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "typed",
+    "text": "c"
+   },
+   "result": {
+    "updated": 8,
+    "done": false,
+    "kind": "typed",
+    "text": "b"
+   }
+  },
+  {
+   "name": "text changed on both sides, later there",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "typed",
+    "text": "a"
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "typed",
+    "text": "b"
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "typed",
+    "text": "c"
+   },
+   "result": {
+    "updated": 6,
+    "done": false,
+    "kind": "typed",
+    "text": "c"
+   }
+  },
+  {
+   "name": "text in a tie, without a base",
+   "base": null,
+   "local": {
+    "updated": 5,
+    "done": true,
+    "kind": "typed",
+    "text": "b"
+   },
+   "remote": {
+    "updated": 5,
+    "done": false,
+    "kind": "typed",
+    "text": "c"
+   },
+   "result": {
+    "updated": 5,
+    "done": false,
+    "kind": "typed",
+    "text": "c"
+   }
+  },
+  {
+   "name": "without a base, later here",
+   "base": null,
+   "local": {
+    "updated": 6,
+    "done": true,
+    "kind": "typed",
+    "text": "b"
+   },
+   "remote": {
+    "updated": 5,
+    "done": false,
+    "kind": "typed",
+    "text": "c"
+   },
+   "result": {
+    "updated": 7,
+    "done": true,
+    "kind": "typed",
+    "text": "b"
+   }
+  },
+  {
+   "name": "drawn on here, checked off there",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "drawn",
+    "picture": "p"
+   },
+   "local": {
+    "updated": 5,
+    "done": false,
+    "kind": "drawn",
+    "picture": "q"
+   },
+   "remote": {
+    "updated": 6,
+    "done": true,
+    "kind": "drawn",
+    "picture": "p"
+   },
+   "result": {
+    "updated": 7,
+    "done": true,
+    "kind": "drawn",
+    "picture": "q"
+   }
+  },
+  {
+   "name": "drawn on there, checked off here later",
+   "base": {
+    "updated": 1,
+    "done": false,
+    "kind": "drawn",
+    "picture": "p"
+   },
+   "local": {
+    "updated": 9,
+    "done": true,
+    "kind": "drawn",
+    "picture": "p"
+   },
+   "remote": {
+    "updated": 6,
+    "done": false,
+    "kind": "drawn",
+    "picture": "q"
+   },
+   "result": {
+    "updated": 10,
+    "done": true,
+    "kind": "drawn",
+    "picture": "q"
+   }
+  }
+ ]
+}
