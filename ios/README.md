@@ -3,6 +3,8 @@
 The notes of the [board](../kindle/README.md), from anywhere: read them, type or draw new ones,
 check off lists, and choose the big note. It needs iOS 17 or later, and no account.
 
+![Four screens: the board with a drawn heart as the big note, drawing a letter, a shopping list, and how often the board looks for notes](docs/screens.png)
+
 - **Connect**: scan the code on the board once. Everyone at home scans the same one.
 - **Blue means waiting.** The board sleeps with Wi-Fi off and only looks now and then, so a
   note from the phone takes up to half an hour, or a few seconds once someone wakes the board.
