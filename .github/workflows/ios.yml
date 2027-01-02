@@ -86,3 +86,15 @@ jobs:
         with:
           name: ScribbleBoard
           path: ${{ runner.temp }}/ScribbleBoard.ipa
+
+  trial:
+    name: Without widgets, in the newest Xcode
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - run: xcodegen --spec ios/trial.yml
+      - run: |
+          xcodebuild build -quiet -project ios/ScribbleBoardTrial.xcodeproj -scheme ScribbleBoard \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO

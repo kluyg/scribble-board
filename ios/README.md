@@ -47,15 +47,20 @@ Another person's copy of this repository needs other names than `io.github.kluyg
 
 ## Without a paid account
 
-GitHub also packs each version as `ScribbleBoard.ipa`, without a signature: open Actions,
-**iPhone app**, the newest run, and **ScribbleBoard** under Artifacts. You have to be signed in to
-GitHub. A program such as [Sideloadly](https://sideloadly.io) on a PC or Mac can sign it with a
-free Apple account and put it on an iPhone over USB. It isn't from Apple and asks for that
-account's password, so an Apple account made just for this is safer.
+On a Mac, Xcode can put the app on your own iPhone with a free Apple account. This is the app
+without its widgets, as such an account may not get the App Group that they need. With
+[XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
-Such an app stops after 7 days unless it is signed again, and this way hasn't been tried with
-this app yet. The widgets may stay empty. To change to TestFlight later, delete the app, install
-it again and scan the code. The notes stay on the board.
+```sh
+xcodegen --spec trial.yml
+open ScribbleBoardTrial.xcodeproj
+```
+
+Choose your team under Signing & Capabilities, connect the iPhone and press Run. After 7 days
+the app stops opening until you press Run again. The notes stay.
+
+To change to TestFlight later, delete this app, install that one and scan the code. What the
+board or the relay already has is there again.
 
 ## Build on a Mac
 
@@ -88,4 +93,4 @@ The pictures of its screens are with each run, under Artifacts.
 - `Widgets/`: the widgets
 - `Shared/`: what the app and the widgets both use
 - `UITests/`: uses the app in a simulator
-- `project.yml`: what the Xcode project is made from
+- `project.yml`: what the Xcode project is made from, and `trial.yml`: the same without widgets
