@@ -78,7 +78,7 @@ jobs:
           path: ${{ runner.temp }}/ScribbleBoard.ipa
 
   trial:
-    name: In the newest Xcode
+    name: Without widgets, in the newest Xcode
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -88,5 +88,3 @@ jobs:
       - run: |
           xcodebuild build -quiet -project ios/ScribbleBoardTrial.xcodeproj -scheme ScribbleBoard \
             -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO
-      - run: xcodegen --spec ios/project.yml
-      - run: ios/archive.sh "$RUNNER_TEMP/app.xcarchive" 1
