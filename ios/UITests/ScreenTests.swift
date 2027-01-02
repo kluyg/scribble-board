@@ -24,7 +24,11 @@ final class ScreenTests: XCTestCase {
     }
 
     private func see(_ element: XCUIElement, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 10), "\(element)", line: line)
+        // GitHub's Macs can be slow.
+        if element.waitForExistence(timeout: 30) { return }
+        let texts = app.staticTexts.allElementsBoundByIndex.map(\.label)
+        let fields = app.textFields.allElementsBoundByIndex.map { "\($0.value ?? "")" }
+        XCTFail("error: no \(element), only \(texts) and in fields \(fields)", line: line)
     }
 
     func testList() {
@@ -53,6 +57,9 @@ final class ScreenTests: XCTestCase {
 
         app.buttons["List"].tap()
         see(text("New list"))
+        // Before that, the screen still slides in, and what is typed can get lost.
+        see(app.keyboards.firstMatch)
+        see(app.buttons["Done"])
         app.textFields["Add an item"].typeText("Batteries\n")
         see(text("1 left to get"))
         app.buttons["Board"].tap()
