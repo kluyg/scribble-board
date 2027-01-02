@@ -76,3 +76,13 @@ jobs:
       - run: brew install xcodegen
       - run: xcodegen --spec ios/project.yml
       - run: ios/archive.sh "$RUNNER_TEMP/app.xcarchive" 1
+      # For phones without TestFlight. See ios/README.md.
+      - name: Pack it
+        run: |
+          mkdir "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/app.xcarchive/Products/Applications/ScribbleBoard.app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP" && zip -qry ScribbleBoard.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ScribbleBoard
+          path: ${{ runner.temp }}/ScribbleBoard.ipa

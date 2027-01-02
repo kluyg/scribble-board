@@ -45,6 +45,18 @@ for 90 days.
 Another person's copy of this repository needs other names than `io.github.kluyg`, in
 `project.yml`.
 
+## Without a paid account
+
+GitHub also packs each version as `ScribbleBoard.ipa`, without a signature: open Actions,
+**iPhone app**, the newest run, and **ScribbleBoard** under Artifacts. You have to be signed in to
+GitHub. A program such as [Sideloadly](https://sideloadly.io) on a PC or Mac can sign it with a
+free Apple account and put it on an iPhone over USB. It isn't from Apple and asks for that
+account's password, so an Apple account made just for this is safer.
+
+Such an app stops after 7 days unless it is signed again, and this way hasn't been tried with
+this app yet. The widgets may stay empty. To change to TestFlight later, delete the app, install
+it again and scan the code. The notes stay on the board.
+
 ## Build on a Mac
 
 With Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
