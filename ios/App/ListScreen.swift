@@ -39,7 +39,7 @@ struct ListScreen: View {
                     }
                     HStack {
                         TextField("Add an item", text: $draft)
-                            .font(.title3).focused($isAdding).submitLabel(.done).frame(minHeight: 56)
+                            .font(.title3).focused($isAdding).submitLabel(.next).frame(minHeight: 56)
                             .onSubmit {
                                 add()
                                 isAdding = true

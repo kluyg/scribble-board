@@ -32,13 +32,15 @@ jobs:
   app:
     name: App and widgets
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
+      # This can take many minutes, so it goes on while the app is built.
+      - run: xcrun simctl boot "iPhone 17"
       - uses: actions/checkout@v7
       - run: brew install xcodegen
       - run: xcodegen --spec ios/project.yml
       - name: Use the app in a simulator
-        timeout-minutes: 12
+        timeout-minutes: 30
         run: |
           set -o pipefail
           xcodebuild test -project ios/ScribbleBoard.xcodeproj -scheme ScribbleBoard \
